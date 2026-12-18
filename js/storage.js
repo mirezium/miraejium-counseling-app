@@ -1,4 +1,4 @@
-import { DEFAULT_SETTINGS } from './config.js';
+import { DEFAULT_SETTINGS } from './config.js?v=20261218b';
 
 const DB_NAME = 'miraejium_counseling_db';
 const DB_VERSION = 1;
@@ -36,6 +36,7 @@ export function loadSettings() {
       ...DEFAULT_SETTINGS,
       ...parsed,
       googleClientId: parsed.googleClientId?.trim() || DEFAULT_SETTINGS.googleClientId,
+      defaultFolderPath: parsed.defaultFolderPath?.trim() || DEFAULT_SETTINGS.defaultFolderPath,
     };
   } catch {
     return { ...DEFAULT_SETTINGS };

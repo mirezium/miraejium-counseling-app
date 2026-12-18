@@ -8,7 +8,7 @@
     content="default-src 'self'; script-src 'self' https://accounts.google.com https://apis.google.com https://cdn.jsdelivr.net 'unsafe-inline' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline' https://cdn.jsdelivr.net; connect-src 'self' https://www.googleapis.com https://accounts.google.com https://oauth2.googleapis.com https://huggingface.co https://*.hf.co https://cdn.jsdelivr.net http://localhost:* http://127.0.0.1:*; media-src 'self' blob:; img-src 'self' data: blob:; worker-src 'self' blob: https://cdn.jsdelivr.net;"
   />
   <title>상담일지앱 - 미래지움</title>
-  <link rel="stylesheet" href="./styles.css" />
+  <link rel="stylesheet" href="./styles.css?v=20261218b" />
   <script src="https://accounts.google.com/gsi/client" async defer></script>
 </head>
 <body>
@@ -26,10 +26,11 @@
       </p>
 
       <div class="login-security-box">
-        <strong>보안 안내</strong>
+        <strong>보안 및 연동 상태</strong>
         <ul>
           <li><code>@mirezium.com</code> 외 외부 이메일 계정은 로그인 단계에서 자동 차단됩니다.</li>
           <li>상담 원문과 녹음 파일은 외부 AI 서버로 전송되지 않고 기기 내부에서만 처리됩니다.</li>
+          <li id="loginPresetStatus">기본 연동 준비 완료 · 폴더: 공유드라이브 &gt; 구글프로그램 &gt; 상담일지</li>
         </ul>
       </div>
 
@@ -439,6 +440,12 @@
       </div>
 
       <div class="form-field">
+        <label for="settingDefaultFolderPath">기본 공유드라이브 폴더 경로 (자동 탐색)</label>
+        <input id="settingDefaultFolderPath" type="text" placeholder="예: 구글프로그램/상담일지" />
+        <small class="helper-text">아래 폴더 URL을 비워두면 로그인 시 이 경로를 자동으로 찾아 연결합니다.</small>
+      </div>
+
+      <div class="form-field">
         <label for="settingSourceFolderId">녹음/텍스트 불러올 구글 드라이브 폴더 URL 또는 ID (선택)</label>
         <input id="settingSourceFolderId" type="text" placeholder="비워두면 로그인 시 '공유드라이브 > 구글프로그램 > 상담일지' 폴더를 자동 연결" />
       </div>
@@ -516,6 +523,6 @@
 
   <div id="toastContainer" class="toast-container no-print" aria-live="polite"></div>
 
-  <script type="module" src="./js/app.js"></script>
+  <script type="module" src="./js/app.js?v=20261218b"></script>
 </body>
 </html>

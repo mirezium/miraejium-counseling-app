@@ -8,7 +8,7 @@ import {
   buildHalfHourSlots,
   getTodayIsoDate,
   formatKoreanDate,
-} from './config.js';
+} from './config.js?v=20261218b';
 import {
   loadSettings,
   saveSettings,
@@ -23,7 +23,7 @@ import {
   wipeAllLocalSensitiveData,
   encryptBackupPayload,
   decryptBackupPayload,
-} from './storage.js';
+} from './storage.js?v=20261218b';
 import {
   extractFolderId,
   isDriveAuthenticated,
@@ -34,17 +34,17 @@ import {
   downloadDriveFile,
   saveCounselingLogToDrive,
   syncClientsWithDrive,
-} from './googleDrive.js';
+} from './googleDrive.js?v=20261218b';
 import {
   transcribeWithBrowserWhisper,
   transcribeWithLocalServer,
-} from './audioTranscriber.js';
+} from './audioTranscriber.js?v=20261218b';
 import {
   maskSensitiveInfo,
   analyzeLocallyBuiltIn,
   analyzeWithLocalOllama,
-} from './journalAnalyzer.js';
-import { downloadWordDocument } from './printTemplate.js';
+} from './journalAnalyzer.js?v=20261218b';
+import { downloadWordDocument } from './printTemplate.js?v=20261218b';
 
 const el = (id) => document.getElementById(id);
 
@@ -530,7 +530,12 @@ async function handleStaffLogin({ fromGate = false } = {}) {
     // 기본 폴더 경로(공유드라이브 > 구글프로그램 > 상담일지) 자동 탐색
     if (!state.settings.sourceFolderId || !state.settings.saveFolderId) {
       try {
-        const resolved = await resolveSharedFolderPath(DEFAULT_SHARED_FOLDER_PATH);
+        const pathSegments = (state.settings.defaultFolderPath || '')
+          .split(/[/>]/)
+          .map((s) => s.trim())
+          .filter(Boolean);
+        const targetSegments = pathSegments.length > 0 ? pathSegments : DEFAULT_SHARED_FOLDER_PATH;
+        const resolved = await resolveSharedFolderPath(targetSegments);
         if (resolved) {
           state.resolvedDefaultFolder = resolved;
         }
@@ -874,6 +879,7 @@ async function handleImportEncryptedBackup(file) {
 function openSettingsModal() {
   const s = state.settings;
   el('settingClientId').value = s.googleClientId || '';
+  el('settingDefaultFolderPath').value = s.defaultFolderPath || DEFAULT_SHARED_FOLDER_PATH.join('/');
   el('settingSourceFolderId').value = s.sourceFolderId || '';
   el('settingSaveFolderId').value = s.saveFolderId || '';
   el('settingLocalWhisperUrl').value = s.localWhisperUrl || '';
@@ -886,6 +892,8 @@ function openSettingsModal() {
 function saveSettingsFromModal() {
   state.settings = {
     googleClientId: el('settingClientId').value.trim(),
+    defaultFolderPath:
+      el('settingDefaultFolderPath').value.trim() || DEFAULT_SHARED_FOLDER_PATH.join('/'),
     sourceFolderId: el('settingSourceFolderId').value.trim(),
     saveFolderId: el('settingSaveFolderId').value.trim(),
     localWhisperUrl: el('settingLocalWhisperUrl').value.trim() || 'http://127.0.0.1:8000/transcribe',

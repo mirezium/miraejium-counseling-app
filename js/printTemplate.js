@@ -1,4 +1,4 @@
-import { formatKoreanDate } from './config.js';
+import { formatKoreanDate } from './config.js?v=20261218b';
 
 function escapeHtml(str) {
   return String(str || '')
