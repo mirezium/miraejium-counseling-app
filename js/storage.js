@@ -31,7 +31,12 @@ export function loadSettings() {
   try {
     const raw = localStorage.getItem(SETTINGS_KEY);
     if (!raw) return { ...DEFAULT_SETTINGS };
-    return { ...DEFAULT_SETTINGS, ...JSON.parse(raw) };
+    const parsed = JSON.parse(raw);
+    return {
+      ...DEFAULT_SETTINGS,
+      ...parsed,
+      googleClientId: parsed.googleClientId?.trim() || DEFAULT_SETTINGS.googleClientId,
+    };
   } catch {
     return { ...DEFAULT_SETTINGS };
   }

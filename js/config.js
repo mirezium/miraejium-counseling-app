@@ -79,8 +79,13 @@ export function formatKoreanDate(isoDate) {
   return `${match[1]}. ${match[2]}. ${match[3]}.`;
 }
 
+export const DEFAULT_GOOGLE_CLIENT_ID =
+  '720640322680-66pq6mtmj7qtcbtpc6bb9786rtpcnts8.apps.googleusercontent.com';
+
+export const DEFAULT_SHARED_FOLDER_PATH = ['구글프로그램', '상담일지'];
+
 export const DEFAULT_SETTINGS = {
-  googleClientId: '',
+  googleClientId: DEFAULT_GOOGLE_CLIENT_ID,
   sourceFolderId: '',
   saveFolderId: '',
   localWhisperUrl: 'http://127.0.0.1:8000/transcribe',

@@ -135,6 +135,9 @@ export function classifyDriveFile(file) {
   const nameLower = (file.name || '').toLowerCase();
   const mimeLower = (file.mimeType || '').toLowerCase();
 
+  if (mimeLower === 'application/vnd.google-apps.folder') {
+    return 'folder';
+  }
   if (
     file.appProperties?.miraejiumType === 'counseling_log' ||
     (nameLower.startsWith('상담일지_') && nameLower.endsWith('.json'))
@@ -157,25 +160,136 @@ export function classifyDriveFile(file) {
   return 'other';
 }
 
-/**
- * 시설 구글 드라이브 폴더 내 녹음 / 텍스트 / 저장된 상담일지 파일 목록 조회
- */
-export async function listDriveFiles({ folderId = '', filter = 'all', queryText = '' } = {}) {
-  const cleanFolderId = extractFolderId(folderId);
-  const qParts = ['trashed = false', "mimeType != 'application/vnd.google-apps.folder'"];
+function escapeDriveQueryValue(val) {
+  return String(val || '')
+    .replace(/\\/g, '\\\\')
+    .replace(/'/g, "\\'");
+}
 
+/**
+ * 공유드라이브 -> 구글프로그램 -> 상담일지 폴더 ID 자동 탐색
+ */
+export async function resolveSharedFolderPath(pathSegments = ['구글프로그램', '상담일지']) {
+  if (!Array.isArray(pathSegments) || pathSegments.length === 0) return null;
+
+  // 1) 첫 번째 세그먼트가 공유 드라이브 자체 이름인 경우 확인
+  let sharedDrives = [];
+  try {
+    const drivesResp = await driveFetch(`${DRIVE_API_BASE}/drives?pageSize=50`);
+    const drivesData = await drivesResp.json();
+    sharedDrives = drivesData.drives || [];
+  } catch {
+    sharedDrives = [];
+  }
+
+  const matchedDrive = sharedDrives.find(
+    (d) => (d.name || '').trim() === pathSegments[0].trim()
+  );
+
+  if (matchedDrive) {
+    let parentId = matchedDrive.id;
+    const walkedNames = [matchedDrive.name];
+    let ok = true;
+
+    for (let i = 1; i < pathSegments.length; i++) {
+      const targetName = escapeDriveQueryValue(pathSegments[i].trim());
+      const params = new URLSearchParams({
+        q: `trashed = false and mimeType = 'application/vnd.google-apps.folder' and name = '${targetName}' and '${parentId}' in parents`,
+        corpora: 'drive',
+        driveId: matchedDrive.id,
+        supportsAllDrives: 'true',
+        includeItemsFromAllDrives: 'true',
+        pageSize: '10',
+        fields: 'files(id,name)',
+      });
+      const resp = await driveFetch(`${DRIVE_API_BASE}/files?${params.toString()}`);
+      const data = await resp.json();
+      const hit = data.files?.[0];
+      if (!hit) {
+        ok = false;
+        break;
+      }
+      parentId = hit.id;
+      walkedNames.push(hit.name);
+    }
+
+    if (ok) {
+      return {
+        id: parentId,
+        name: walkedNames[walkedNames.length - 1],
+        pathLabel: `공유드라이브 > ${walkedNames.join(' > ')}`,
+      };
+    }
+  }
+
+  // 2) 일반 폴더 계층(공유 드라이브 내부 폴더 또는 내 드라이브 폴더)으로 순차 탐색
+  let currentParents = null;
+  const walkedNames = [];
+
+  for (const segment of pathSegments) {
+    const targetName = escapeDriveQueryValue(segment.trim());
+    const qParts = [
+      'trashed = false',
+      "mimeType = 'application/vnd.google-apps.folder'",
+      `name = '${targetName}'`,
+    ];
+    if (currentParents && currentParents.length > 0) {
+      const parentClause = currentParents.map((pid) => `'${pid}' in parents`).join(' or ');
+      qParts.push(`(${parentClause})`);
+    }
+    const params = new URLSearchParams({
+      q: qParts.join(' and '),
+      corpora: 'allDrives',
+      supportsAllDrives: 'true',
+      includeItemsFromAllDrives: 'true',
+      pageSize: '20',
+      fields: 'files(id,name,driveId)',
+    });
+    const resp = await driveFetch(`${DRIVE_API_BASE}/files?${params.toString()}`);
+    const data = await resp.json();
+    const hits = data.files || [];
+    if (hits.length === 0) {
+      return null;
+    }
+    currentParents = hits.map((h) => h.id);
+    walkedNames.push(hits[0].name);
+  }
+
+  return {
+    id: currentParents[0],
+    name: walkedNames[walkedNames.length - 1],
+    pathLabel: walkedNames.join(' > '),
+  };
+}
+
+/**
+ * 시설 구글 드라이브 폴더 내 녹음 / 텍스트 / 저장된 상담일지 / 하위 폴더 목록 조회
+ */
+export async function listDriveFiles({
+  folderId = '',
+  filter = 'all',
+  queryText = '',
+  includeFolders = true,
+} = {}) {
+  const cleanFolderId = extractFolderId(folderId);
+  const qParts = ['trashed = false'];
+
+  if (!includeFolders) {
+    qParts.push("mimeType != 'application/vnd.google-apps.folder'");
+  }
   if (cleanFolderId) {
     qParts.push(`'${cleanFolderId}' in parents`);
   }
   if (queryText.trim()) {
-    const escaped = queryText.trim().replace(/'/g, "\\'");
+    const escaped = escapeDriveQueryValue(queryText.trim());
     qParts.push(`name contains '${escaped}'`);
   }
 
   const params = new URLSearchParams({
     q: qParts.join(' and '),
     pageSize: '100',
-    orderBy: 'modifiedTime desc',
+    orderBy: 'folder,modifiedTime desc',
+    corpora: 'allDrives',
     supportsAllDrives: 'true',
     includeItemsFromAllDrives: 'true',
     fields: 'files(id,name,mimeType,size,modifiedTime,appProperties,parents)',
@@ -188,10 +302,15 @@ export async function listDriveFiles({ folderId = '', filter = 'all', queryText 
     category: classifyDriveFile(file),
   }));
 
-  if (filter === 'all') {
-    return files.filter((f) => f.category === 'audio' || f.category === 'text');
-  }
-  return files.filter((f) => f.category === filter);
+  return files.filter((f) => {
+    if (f.category === 'folder') {
+      return includeFolders && !queryText.trim();
+    }
+    if (filter === 'all') {
+      return f.category === 'audio' || f.category === 'text';
+    }
+    return f.category === filter;
+  });
 }
 
 /**
@@ -310,6 +429,7 @@ export async function syncClientsWithDrive(localClients, folderId) {
   const params = new URLSearchParams({
     q: qParts.join(' and '),
     pageSize: '5',
+    corpora: 'allDrives',
     supportsAllDrives: 'true',
     includeItemsFromAllDrives: 'true',
     fields: 'files(id,name)',

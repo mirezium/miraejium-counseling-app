@@ -389,7 +389,8 @@
 
       <div class="drive-search-row">
         <input id="driveSearchInput" type="search" placeholder="파일명 검색..." />
-        <span id="driveFolderBadge" class="helper-badge">전체 드라이브 또는 지정 폴더</span>
+        <button id="btnDriveParentFolder" class="btn btn-outline btn-sm hidden" type="button">상위 폴더</button>
+        <span id="driveFolderBadge" class="helper-badge">공유드라이브 &gt; 구글프로그램 &gt; 상담일지</span>
       </div>
 
       <div id="driveFileList" class="drive-file-list">
@@ -439,13 +440,13 @@
 
       <div class="form-field">
         <label for="settingSourceFolderId">녹음/텍스트 불러올 구글 드라이브 폴더 URL 또는 ID (선택)</label>
-        <input id="settingSourceFolderId" type="text" placeholder="폴더 URL 전체 또는 폴더 ID 입력 (비워두면 접근 가능한 드라이브 전체 검색)" />
+        <input id="settingSourceFolderId" type="text" placeholder="비워두면 로그인 시 '공유드라이브 > 구글프로그램 > 상담일지' 폴더를 자동 연결" />
       </div>
 
       <div class="form-field">
-        <label for="settingSaveFolderId">완성된 상담일지를 저장할 구글 드라이브 폴더 URL 또는 ID</label>
-        <input id="settingSaveFolderId" type="text" placeholder="예: https://drive.google.com/drive/folders/1AbC..." />
-        <small class="helper-text">공용 드라이브 폴더를 지정하면 2명이 같은 폴더에서 일지와 대상자 목록을 공유할 수 있습니다.</small>
+        <label for="settingSaveFolderId">완성된 상담일지를 저장할 구글 드라이브 폴더 URL 또는 ID (선택)</label>
+        <input id="settingSaveFolderId" type="text" placeholder="비워두면 '공유드라이브 > 구글프로그램 > 상담일지' 폴더에 자동 저장" />
+        <small class="helper-text">공유드라이브 내 '구글프로그램 &gt; 상담일지' 폴더를 자동으로 찾으며, 다른 폴더를 원할 때만 URL을 입력하세요.</small>
       </div>
 
       <hr class="divider" />

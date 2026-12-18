@@ -1,5 +1,6 @@
 import {
   ALLOWED_EMAIL_DOMAIN,
+  DEFAULT_SHARED_FOLDER_PATH,
   COUNSELING_METHODS,
   COUNSELING_TYPES,
   AUDIO_EXTENSIONS,
@@ -28,6 +29,7 @@ import {
   isDriveAuthenticated,
   clearDriveAuth,
   authenticateDrive,
+  resolveSharedFolderPath,
   listDriveFiles,
   downloadDriveFile,
   saveCounselingLogToDrive,
@@ -81,6 +83,8 @@ const state = {
   driveFilter: 'all',
   driveFilesCache: [],
   driveEmail: '',
+  resolvedDefaultFolder: null,
+  driveNavStack: [],
   isDirty: false,
 };
 
@@ -522,9 +526,25 @@ async function handleStaffLogin({ fromGate = false } = {}) {
     state.driveEmail = res.email;
     updateDriveAuthUi();
     showAppShell();
-    showToast(`${res.email} 직원 계정으로 로그인되었습니다.`, 'success');
 
-    const syncFolder = state.settings.saveFolderId || state.settings.sourceFolderId;
+    // 기본 폴더 경로(공유드라이브 > 구글프로그램 > 상담일지) 자동 탐색
+    if (!state.settings.sourceFolderId || !state.settings.saveFolderId) {
+      try {
+        const resolved = await resolveSharedFolderPath(DEFAULT_SHARED_FOLDER_PATH);
+        if (resolved) {
+          state.resolvedDefaultFolder = resolved;
+        }
+      } catch {
+        state.resolvedDefaultFolder = null;
+      }
+    }
+
+    const folderNotice = state.resolvedDefaultFolder
+      ? ` · 기본 폴더(${state.resolvedDefaultFolder.pathLabel}) 연결됨`
+      : '';
+    showToast(`${res.email} 직원 계정으로 로그인되었습니다.${folderNotice}`, 'success');
+
+    const syncFolder = getActiveSaveFolderId();
     if (syncFolder) {
       try {
         const merged = await syncClientsWithDrive(state.clients, syncFolder);
@@ -560,37 +580,66 @@ function formatFileSize(bytes) {
   return `${(num / (1024 * 1024)).toFixed(1)}MB`;
 }
 
+function getActiveSourceFolderId() {
+  return (
+    extractFolderId(state.settings.sourceFolderId) ||
+    extractFolderId(state.settings.saveFolderId) ||
+    state.resolvedDefaultFolder?.id ||
+    ''
+  );
+}
+
+function getActiveSaveFolderId() {
+  return (
+    extractFolderId(state.settings.saveFolderId) ||
+    extractFolderId(state.settings.sourceFolderId) ||
+    state.resolvedDefaultFolder?.id ||
+    ''
+  );
+}
+
 function getCategoryLabel(cat) {
+  if (cat === 'folder') return '📁 폴더';
   if (cat === 'audio') return '🎙️ 녹음';
   if (cat === 'text') return '📄 텍스트';
   if (cat === 'logs') return '📋 상담일지';
-  return '📁 파일';
+  return '📄 파일';
 }
 
 async function refreshDriveFilesList() {
   const listEl = el('driveFileList');
   listEl.innerHTML = '<p class="empty-state">구글 드라이브 폴더를 조회하는 중...</p>';
 
-  const folderId =
-    state.driveFilter === 'logs'
-      ? state.settings.saveFolderId || state.settings.sourceFolderId
-      : state.settings.sourceFolderId || state.settings.saveFolderId;
+  const baseFolderId =
+    state.driveFilter === 'logs' ? getActiveSaveFolderId() : getActiveSourceFolderId();
+  const currentNav = state.driveNavStack[state.driveNavStack.length - 1];
+  const folderId = currentNav?.id || baseFolderId;
 
   const cleanId = extractFolderId(folderId);
-  el('driveFolderBadge').textContent = cleanId
-    ? `지정 폴더 (${cleanId.slice(0, 8)}...)`
-    : '접근 가능한 전체 드라이브';
+  if (state.driveNavStack.length > 0) {
+    el('driveFolderBadge').textContent = state.driveNavStack.map((n) => n.name).join(' > ');
+    el('btnDriveParentFolder').classList.remove('hidden');
+  } else if (state.resolvedDefaultFolder && cleanId === state.resolvedDefaultFolder.id) {
+    el('driveFolderBadge').textContent = state.resolvedDefaultFolder.pathLabel;
+    el('btnDriveParentFolder').classList.add('hidden');
+  } else {
+    el('driveFolderBadge').textContent = cleanId
+      ? `지정 폴더 (${cleanId.slice(0, 8)}...)`
+      : '접근 가능한 전체 드라이브';
+    el('btnDriveParentFolder').classList.add('hidden');
+  }
 
   try {
     const files = await listDriveFiles({
       folderId,
       filter: state.driveFilter,
       queryText: el('driveSearchInput').value,
+      includeFolders: true,
     });
     state.driveFilesCache = files;
 
     if (files.length === 0) {
-      listEl.innerHTML = '<p class="empty-state">조건에 맞는 파일이 없습니다.</p>';
+      listEl.innerHTML = '<p class="empty-state">이 폴더에 조건에 맞는 파일이 없습니다.</p>';
       return;
     }
 
@@ -604,16 +653,29 @@ async function refreshDriveFilesList() {
       const title = document.createElement('strong');
       title.textContent = `${getCategoryLabel(file.category)} · ${file.name}`;
       const sub = document.createElement('small');
-      const modified = file.modifiedTime ? new Date(file.modifiedTime).toLocaleString('ko-KR') : '';
-      const sizeStr = formatFileSize(file.size);
-      sub.textContent = [modified, sizeStr].filter(Boolean).join(' · ');
+      if (file.category === 'folder') {
+        sub.textContent = '하위 폴더 열기';
+      } else {
+        const modified = file.modifiedTime ? new Date(file.modifiedTime).toLocaleString('ko-KR') : '';
+        const sizeStr = formatFileSize(file.size);
+        sub.textContent = [modified, sizeStr].filter(Boolean).join(' · ');
+      }
       meta.append(title, sub);
 
       const btn = document.createElement('button');
       btn.type = 'button';
-      btn.className = 'btn btn-primary btn-sm';
-      btn.textContent = '불러오기';
-      btn.addEventListener('click', () => loadSelectedDriveFile(file, btn));
+      if (file.category === 'folder') {
+        btn.className = 'btn btn-outline btn-sm';
+        btn.textContent = '폴더 열기';
+        btn.addEventListener('click', () => {
+          state.driveNavStack.push({ id: file.id, name: file.name });
+          refreshDriveFilesList();
+        });
+      } else {
+        btn.className = 'btn btn-primary btn-sm';
+        btn.textContent = '불러오기';
+        btn.addEventListener('click', () => loadSelectedDriveFile(file, btn));
+      }
 
       item.append(meta, btn);
       listEl.appendChild(item);
@@ -684,7 +746,7 @@ async function handleSaveToDrive() {
     if (!ok) return;
 
     await handleSaveLocal();
-    const saveFolder = state.settings.saveFolderId || state.settings.sourceFolderId;
+    const saveFolder = getActiveSaveFolderId();
     const driveFileId = await saveCounselingLogToDrive(state.record, saveFolder);
     state.record.driveFileId = driveFileId;
     await saveLogRecord(state.record);
@@ -917,6 +979,8 @@ function bindEvents() {
     if (isDriveAuthenticated()) {
       clearDriveAuth();
       state.driveEmail = '';
+      state.resolvedDefaultFolder = null;
+      state.driveNavStack = [];
       updateDriveAuthUi();
       showLoginGate();
       showToast('로그아웃되어 화면이 잠겼습니다.');
@@ -930,10 +994,18 @@ function bindEvents() {
     try {
       const ok = await ensureDriveAuth();
       if (!ok) return;
+      state.driveNavStack = [];
       el('driveBrowserModal').showModal();
       await refreshDriveFilesList();
     } catch (err) {
       showToast(`드라이브 연결 오류: ${err.message}`, 'error');
+    }
+  });
+
+  el('btnDriveParentFolder').addEventListener('click', () => {
+    if (state.driveNavStack.length > 0) {
+      state.driveNavStack.pop();
+      refreshDriveFilesList();
     }
   });
 
@@ -945,6 +1017,7 @@ function bindEvents() {
       document.querySelectorAll('[data-drive-filter]').forEach((t) => t.classList.remove('active'));
       tab.classList.add('active');
       state.driveFilter = tab.dataset.driveFilter;
+      state.driveNavStack = [];
       refreshDriveFilesList();
     });
   });
