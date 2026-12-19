@@ -4,7 +4,7 @@
  * 2) 내 PC 로컬 Ollama (localhost 전용)
  */
 
-import { assertLocalServiceUrl } from './config.js?v=20261219c';
+import { assertLocalServiceUrl } from './config.js?v=20261219d';
 
 const STOP_WORDS = new Set([
   '그리고', '그러나', '하지만', '그래서', '또한', '대한', '관련', '대해', '통해', '위해',
@@ -22,7 +22,7 @@ const RESULT_KEYWORDS = [
 ];
 
 const NOTES_KEYWORDS = [
-  '비고', '특이사항', '차기', '다음 상담', '다음 일정', '재방문', '예정', '추후',
+  '수퍼비전', '비고', '특이사항', '차기', '다음 상담', '다음 일정', '재방문', '예정', '추후',
   '주의사항', '주의', '위기', '안전', '보호자', '연락', '참고', '확인 필요', '미수신',
   '부재', '서류', '준비',
 ];
@@ -67,24 +67,24 @@ function cleanFillerNoise(text) {
  */
 function parseStructuredLabels(rawText) {
   const lines = rawText.split('\n');
-  const sections = {
-    topic: [], content: [], result: [], notes: [],
-    intervention: [], response: [], evaluation: [], plan: [], risk: [], nextAppointment: [],
-  };
+  const sections = { topic: [], content: [], result: [], notes: [] };
   let currentKey = null;
   let matchedCount = 0;
 
+  // 삭제된 양식 항목(개입·대상자 반응·평가·향후 계획·위험/안전·다음 약속·승인자)의
+  // 라벨이 원문에 있으면 내용이 유실되지 않게 남은 항목으로 합친다.
   const headerMatchers = [
     { key: 'topic', regex: /^(?:\[?\s*(?:상담\s*주제|주제|제목)\s*\]?)\s*[:：\-]?\s*(.*)$/i },
     { key: 'content', regex: /^(?:\[?\s*(?:상담\s*내용|주요\s*내용|내용|대화\s*내용)\s*\]?)\s*[:：\-]?\s*(.*)$/i },
-    { key: 'result', regex: /^(?:\[?\s*(?:상담\s*결과|상담자\s*의견(?:\s*및\s*개입)?|의견\s*및\s*개입|개입|소견)\s*\]?)\s*[:：\-]?\s*(.*)$/i },
-    { key: 'notes', regex: /^(?:\[?\s*(?:비고|특이사항|참고|메모)\s*\]?)\s*[:：\-]?\s*(.*)$/i },
-    { key: 'intervention', regex: /^(?:\[?\s*(?:개입|상담자\s*개입)\s*\]?)\s*[:：\-]?\s*(.*)$/i },
-    { key: 'response', regex: /^(?:\[?\s*(?:대상자\s*반응|반응)\s*\]?)\s*[:：\-]?\s*(.*)$/i },
-    { key: 'evaluation', regex: /^(?:\[?\s*(?:평가|상담자\s*평가)\s*\]?)\s*[:：\-]?\s*(.*)$/i },
-    { key: 'plan', regex: /^(?:\[?\s*(?:향후\s*계획|계획)\s*\]?)\s*[:：\-]?\s*(.*)$/i },
-    { key: 'risk', regex: /^(?:\[?\s*(?:위험\/?안전|위험도|안전)\s*\]?)\s*[:：\-]?\s*(.*)$/i },
-    { key: 'nextAppointment', regex: /^(?:\[?\s*(?:다음\s*약속|차기\s*일정|향후\s*일정)\s*\]?)\s*[:：\-]?\s*(.*)$/i },
+    { key: 'content', prefix: '대상자 반응: ', regex: /^(?:\[?\s*(?:대상자\s*반응|반응)\s*\]?)\s*[:：\-]?\s*(.*)$/i },
+    { key: 'result', regex: /^(?:\[?\s*(?:상담\s*결과|상담자\s*의견(?:\s*및\s*개입)?|의견\s*및\s*개입|소견)\s*\]?)\s*[:：\-]?\s*(.*)$/i },
+    { key: 'result', prefix: '개입: ', regex: /^(?:\[?\s*(?:개입|상담자\s*개입)\s*\]?)\s*[:：\-]?\s*(.*)$/i },
+    { key: 'result', prefix: '평가: ', regex: /^(?:\[?\s*(?:평가|상담자\s*평가)\s*\]?)\s*[:：\-]?\s*(.*)$/i },
+    { key: 'result', prefix: '향후 계획: ', regex: /^(?:\[?\s*(?:향후\s*계획|계획)\s*\]?)\s*[:：\-]?\s*(.*)$/i },
+    { key: 'notes', regex: /^(?:\[?\s*(?:수퍼비전|비고|특이사항|참고|메모)\s*\]?)\s*[:：\-]?\s*(.*)$/i },
+    { key: 'notes', prefix: '위험/안전: ', regex: /^(?:\[?\s*(?:위험\/?안전|위험도|안전)\s*\]?)\s*[:：\-]?\s*(.*)$/i },
+    { key: 'notes', prefix: '다음 약속: ', regex: /^(?:\[?\s*(?:다음\s*약속|차기\s*일정|향후\s*일정)\s*\]?)\s*[:：\-]?\s*(.*)$/i },
+    { key: 'notes', prefix: '승인자: ', regex: /^(?:\[?\s*(?:승인자)\s*\]?)\s*[:：\-]?\s*(.*)$/i },
   ];
 
   for (const line of lines) {
@@ -103,7 +103,9 @@ function parseStructuredLabels(rawText) {
         currentKey = matcher.key;
         matchedCount += 1;
         if (m[1]?.trim()) {
-          sections[currentKey].push(m[1].trim());
+          sections[currentKey].push(`${matcher.prefix || ''}${m[1].trim()}`);
+        } else if (matcher.prefix) {
+          sections[currentKey].push(matcher.prefix.trim());
         }
         foundHeader = true;
         break;
@@ -125,12 +127,6 @@ function parseStructuredLabels(rawText) {
     content: join('content'),
     result: join('result'),
     notes: join('notes'),
-    intervention: join('intervention'),
-    response: join('response'),
-    evaluation: join('evaluation'),
-    plan: join('plan'),
-    risk: join('risk'),
-    nextAppointment: join('nextAppointment'),
   };
 }
 
@@ -201,12 +197,6 @@ export function analyzeLocallyBuiltIn(rawText, contextMeta = {}) {
       content: labeled.content || cleaned,
       result: labeled.result || '',
       notes: labeled.notes || '',
-      intervention: labeled.intervention || '',
-      response: labeled.response || '',
-      evaluation: labeled.evaluation || '',
-      plan: labeled.plan || '',
-      risk: labeled.risk || '',
-      nextAppointment: labeled.nextAppointment || '',
       suggestedMeta,
     };
   }
@@ -246,12 +236,6 @@ export function analyzeLocallyBuiltIn(rawText, contextMeta = {}) {
     content: finalContent,
     result: finalResult,
     notes: finalNotes,
-    intervention: '',
-    response: '',
-    evaluation: '',
-    plan: '',
-    risk: '',
-    nextAppointment: '',
     suggestedMeta,
   };
 }
@@ -300,14 +284,8 @@ ${rawText}
 {
   "topic": "상담 주제를 한 줄로 요약",
   "content": "상담 내용 요약 (핵심 흐름과 내담자 호소 사항 중심, 줄바꿈 개조식)",
-  "result": "상담 결과 (상담자 의견)",
-  "intervention": "개입 내용 (원문에 근거가 없으면 빈 문자열)",
-  "response": "대상자 반응 (원문에 근거가 없으면 빈 문자열)",
-  "evaluation": "평가 (원문에 근거가 없으면 빈 문자열)",
-  "plan": "향후 계획 (원문에 근거가 없으면 빈 문자열)",
-  "risk": "위험/안전 (원문에 근거가 없으면 빈 문자열)",
-  "nextAppointment": "다음 약속 (원문에 근거가 없으면 빈 문자열)",
-  "notes": "비고 (특이사항, 없으면 빈 문자열)"
+  "result": "상담 결과 (상담자 의견, 원문의 개입·평가·향후 계획 내용도 여기에 포함)",
+  "notes": "수퍼비전 (원문의 수퍼비전·비고·위험/안전·다음 약속 내용 포함, 없으면 빈 문자열)"
 }
 원문에 없는 사실이나 평가를 새로 만들지 마세요.`;
 
@@ -342,12 +320,6 @@ ${rawText}
     content: pick('content'),
     result: pick('result'),
     notes: pick('notes'),
-    intervention: pick('intervention'),
-    response: pick('response'),
-    evaluation: pick('evaluation'),
-    plan: pick('plan'),
-    risk: pick('risk'),
-    nextAppointment: pick('nextAppointment'),
     suggestedMeta: extractSuggestedMeta(rawText),
   };
 }

@@ -4,7 +4,7 @@
 
 export const ALLOWED_EMAIL_DOMAIN = 'mirezium.com';
 
-export const APP_VERSION = '2026.12.19';
+export const APP_VERSION = '2026.12.19.1';
 export const APP_LAST_UPDATED = '2026-12-19';
 
 /**
@@ -112,10 +112,6 @@ export const DEFAULT_SETTINGS = {
   sharedPcModeNoticePending: false,
 };
 
-export const INTERVENTION_TEMPLATES = ['경청·공감', '정서 지지', '정보 제공·안내', '문제 해결 논의', '자원 연계·의뢰', '안전 계획 확인', '해당 없음'];
-export const RESPONSE_TEMPLATES = ['안정적으로 참여함', '감정 표현이 늘어남', '일부 주제에 회피 반응', '계획에 동의함', '추가 확인 필요', '해당 없음'];
-export const PLAN_TEMPLATES = ['다음 상담에서 경과 확인', '일상생활 과제 점검', '가족·보호자 연락 검토', '지역 자원 연계 검토', '위기 시 연락 방법 재확인', '해당 없음'];
-export const RISK_OPTIONS = ['해당 없음', '낮음', '보통', '높음 — 즉시 조치/연계 필요'];
 /** 로컬 AI 서비스 주소는 localhost 계열만 허용한다(외부 AI 서버 전송 차단). */
 export function assertLocalServiceUrl(rawUrl, label = '로컬 AI 서버') {
   let parsed;

@@ -10,7 +10,7 @@
   <title>상담일지앱 - 미래지움</title>
   <meta name="description" content="미래지움 직원 전용 상담일지 작성 도구" />
   <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Crect width='16' height='16' fill='%232f6f4f'/%3E%3C/svg%3E" />
-  <link rel="stylesheet" href="./styles.css?v=20261219c" />
+  <link rel="stylesheet" href="./styles.css?v=20261219d" />
   <script src="https://accounts.google.com/gsi/client" async defer></script>
 </head>
 <body>
@@ -304,48 +304,7 @@
             <textarea id="fieldResult" rows="4" placeholder="상담자 소견을 입력하세요."></textarea>
           </div>
 
-          <div class="form-field">
-            <label for="fieldIntervention">개입 <span class="required-mark" aria-hidden="true">*</span> (최종확정 시 필수)</label>
-            <div id="interventionChips" class="chip-group" aria-label="개입 빠른 선택"></div>
-            <textarea id="fieldIntervention" rows="3" placeholder="실제로 한 개입을 입력하세요. 해당 없으면 '해당 없음'"></textarea>
-          </div>
-
-          <div class="form-field">
-            <label for="fieldResponse">대상자 반응 <span class="required-mark" aria-hidden="true">*</span> (최종확정 시 필수)</label>
-            <div id="responseChips" class="chip-group" aria-label="대상자 반응 빠른 선택"></div>
-            <textarea id="fieldResponse" rows="3" placeholder="대상자 반응을 입력하세요. 해당 없으면 '해당 없음'"></textarea>
-          </div>
-
-          <div class="form-field">
-            <label for="fieldEvaluation">평가 <span class="required-mark" aria-hidden="true">*</span> (최종확정 시 필수)</label>
-            <textarea id="fieldEvaluation" rows="3" placeholder="상담자 평가를 입력하세요. 해당 없으면 '해당 없음'"></textarea>
-          </div>
-
-          <div class="form-field">
-            <label for="fieldPlan">향후 계획 <span class="required-mark" aria-hidden="true">*</span> (최종확정 시 필수)</label>
-            <div id="planChips" class="chip-group" aria-label="향후 계획 빠른 선택"></div>
-            <textarea id="fieldPlan" rows="3" placeholder="향후 계획을 입력하세요. 해당 없으면 '해당 없음'"></textarea>
-          </div>
-
           <div class="form-grid-2">
-            <div class="form-field">
-              <label for="fieldRisk">위험/안전 (선택)</label>
-              <select id="fieldRisk">
-                <option value="">선택 안 함</option>
-                <option value="해당 없음">해당 없음</option>
-                <option value="낮음">낮음</option>
-                <option value="보통">보통</option>
-                <option value="높음 — 즉시 조치/연계 필요">높음 — 즉시 조치/연계 필요</option>
-              </select>
-            </div>
-            <div class="form-field">
-              <label for="fieldNextAppointment">다음 약속 (선택)</label>
-              <input id="fieldNextAppointment" type="text" placeholder="예: 다음 주 화요일 14:00" autocomplete="off" />
-            </div>
-            <div class="form-field">
-              <label for="fieldApprover">승인자 (선택)</label>
-              <input id="fieldApprover" type="text" placeholder="승인자 성명" autocomplete="off" />
-            </div>
             <div class="form-field">
               <label for="fieldStatus">일지 상태</label>
               <select id="fieldStatus">
@@ -357,8 +316,8 @@
           </div>
 
           <div class="form-field">
-            <label for="fieldNotes">비고 (선택)</label>
-            <textarea id="fieldNotes" rows="3" placeholder="특이사항, 차기 일정 등"></textarea>
+            <label for="fieldNotes">수퍼비전 (선택)</label>
+            <textarea id="fieldNotes" rows="3" placeholder="수퍼비전 내용을 입력하세요."></textarea>
           </div>
         </div>
       </section>
@@ -447,22 +406,14 @@
                   <tr class="row-result">
                     <th>
                       상담 결과<br />
-                      <span class="th-sub">(상담자 의견<br />및 개입)</span>
+                      <span class="th-sub">(상담자 의견)</span>
                     </th>
                     <td id="viewResult" class="cell-multiline cell-top"></td>
                   </tr>
-                  <tr><th>개입</th><td id="viewIntervention" class="cell-multiline cell-top"></td></tr>
-                  <tr><th>대상자 반응</th><td id="viewResponse" class="cell-multiline cell-top"></td></tr>
-                  <tr><th>평가</th><td id="viewEvaluation" class="cell-multiline cell-top"></td></tr>
-                  <tr><th>향후 계획</th><td id="viewPlan" class="cell-multiline cell-top"></td></tr>
-                  <tr><th>위험/안전</th><td id="viewRisk" class="cell-multiline"></td></tr>
-                  <tr><th>다음 약속</th><td id="viewNextAppointment" class="cell-multiline"></td></tr>
                   <tr class="row-notes">
-                    <th>비고</th>
+                    <th>수퍼비전</th>
                     <td id="viewNotes" class="cell-multiline cell-top"></td>
                   </tr>
-                  <tr><th>승인자</th><td id="viewApprover" class="cell-multiline"></td></tr>
-                  <tr><th>상태</th><td id="viewStatus" class="cell-multiline"></td></tr>
                 </tbody>
               </table>
             </div>
@@ -639,6 +590,6 @@
   <div id="toastContainer" class="toast-container no-print" aria-live="polite"></div>
 
   <noscript><p class="noscript-msg">이 앱은 JavaScript가 필요합니다. 브라우저에서 JavaScript를 허용해 주세요.</p></noscript>
-  <script type="module" src="./js/app.js?v=20261219c"></script>
+  <script type="module" src="./js/app.js?v=20261219d"></script>
 </body>
 </html>
