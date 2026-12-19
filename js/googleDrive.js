@@ -1,10 +1,10 @@
-import { AUDIO_EXTENSIONS, TEXT_EXTENSIONS, ALLOWED_EMAIL_DOMAIN } from './config.js?v=20261219c';
+import { AUDIO_EXTENSIONS, TEXT_EXTENSIONS, ALLOWED_EMAIL_DOMAIN } from './config.js?v=20261219d';
 import {
   buildWordDocumentHtml,
   buildWordFileName,
   extractRecordFromWordHtml,
-} from './printTemplate.js?v=20261219c';
-import { normalizeClientList } from './record.js?v=20261219c';
+} from './printTemplate.js?v=20261219d';
+import { normalizeClientList } from './record.js?v=20261219d';
 
 const DRIVE_API_BASE = 'https://www.googleapis.com/drive/v3';
 const DRIVE_UPLOAD_BASE = 'https://www.googleapis.com/upload/drive/v3';
@@ -647,7 +647,6 @@ export async function saveCounselingLogToDrive(
       miraejiumType: 'counseling_log',
       miraejiumRecordId: String(logRecord.id || '').slice(0, 100),
       counselingDate: logRecord.date || '',
-      status: logRecord.status || 'draft',
       revision: String(logRecord.revision || 0),
     },
   });

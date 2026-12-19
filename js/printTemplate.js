@@ -1,5 +1,5 @@
-import { formatKoreanDate } from './config.js?v=20261219c';
-import { clientFileLabel, sanitizeFileSegment, sanitizeRecordForSave, STATUS_LABELS } from './record.js?v=20261219c';
+import { formatKoreanDate } from './config.js?v=20261219d';
+import { clientFileLabel, sanitizeFileSegment, sanitizeRecordForSave } from './record.js?v=20261219d';
 
 function escapeHtml(str) {
   return String(str || '')
@@ -134,42 +134,12 @@ export function buildWordDocumentHtml(record, { includeEmbeddedRecord = true, in
       <td colspan="3" class="h-content">${escapeHtml(record.content)}</td>
     </tr>
     <tr class="h-result">
-      <th>상담 결과<br/>(상담자 의견<br/>및 개입)</th>
+      <th>상담 결과<br/>(상담자 의견)</th>
       <td colspan="3" class="h-result">${escapeHtml(record.result)}</td>
     </tr>
-    <tr>
-      <th>개입</th>
-      <td colspan="3">${escapeHtml(record.intervention)}</td>
-    </tr>
-    <tr>
-      <th>대상자 반응</th>
-      <td colspan="3">${escapeHtml(record.response)}</td>
-    </tr>
-    <tr>
-      <th>평가</th>
-      <td colspan="3">${escapeHtml(record.evaluation)}</td>
-    </tr>
-    <tr>
-      <th>향후 계획</th>
-      <td colspan="3">${escapeHtml(record.plan)}</td>
-    </tr>
-    <tr>
-      <th>위험/안전</th>
-      <td colspan="3">${escapeHtml(record.risk)}</td>
-    </tr>
-    <tr>
-      <th>다음 약속</th>
-      <td colspan="3">${escapeHtml(record.nextAppointment)}</td>
-    </tr>
     <tr class="h-notes">
-      <th>비고</th>
+      <th>수퍼비전</th>
       <td colspan="3" class="h-notes">${escapeHtml(record.notes)}</td>
-    </tr>
-    <tr>
-      <th>승인자</th>
-      <td>${escapeHtml(record.approver)}</td>
-      <th>상태</th>
-      <td>${escapeHtml(STATUS_LABELS[record.status] || record.status || '')}${record.revision ? ` · 개정 ${escapeHtml(String(record.revision))}` : ''}</td>
     </tr>
   </table>
   <div class="brand">미래지움</div>

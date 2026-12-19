@@ -1,5 +1,5 @@
-import { DEFAULT_SETTINGS } from './config.js?v=20261219c';
-import { normalizeClientList, normalizeRecord, sanitizeRecordForSave } from './record.js?v=20261219c';
+import { DEFAULT_SETTINGS } from './config.js?v=20261219d';
+import { normalizeClientList, normalizeRecord, sanitizeRecordForSave } from './record.js?v=20261219d';
 
 const DB_NAME = 'miraejium_counseling_db';
 const DB_VERSION = 1;
@@ -335,7 +335,8 @@ export function saveDraft(record, { ttlMs = 2 * 60 * 60 * 1000, ownerEmail = '' 
         savedAt: Date.now(),
         expiresAt: Date.now() + ttlMs,
         ownerEmail: String(ownerEmail || '').trim().toLowerCase(),
-        record,
+        // 삭제된 양식 항목이 임시저장에 남지 않게 정규화한다(상태는 복원용으로 유지).
+        record: normalizeRecord(record),
       })
     );
   } catch {

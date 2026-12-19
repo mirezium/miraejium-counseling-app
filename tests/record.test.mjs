@@ -12,7 +12,7 @@ const validFinal = () => ({
   ...createEmptyRecord(),
   date: '2026-12-19', counselor: '담당자', client: '홍길동', clientCode: 'A-01',
   method: '내방', type: '개별', time: '09:00~09:30', topic: '주제', content: '내용',
-  intervention: '경청', response: '안정', evaluation: '양호', plan: '다음 상담',
+  result: '의견', notes: '수퍼비전 내용',
   status: 'final',
 });
 
@@ -25,9 +25,35 @@ test('구 레코드 정규화와 하위호환', () => {
 
 test('최종확정 검증: 필수 항목과 시간 순서', () => {
   assert.equal(validateRecord(validFinal(), { level: 'final', today: '2026-12-19' }).length, 0);
-  const bad = { ...validFinal(), plan: '', time: '10:00~09:00', date: '2027-01-01' };
+  const bad = { ...validFinal(), content: '', time: '10:00~09:00', date: '2027-01-01' };
   const keys = validateRecord(bad, { level: 'final', today: '2026-12-19' }).map((e) => e.key);
-  assert.ok(keys.includes('plan') && keys.includes('time') && keys.includes('date'));
+  assert.ok(keys.includes('content') && keys.includes('time') && keys.includes('date'));
+});
+
+test('최종확정 검증은 삭제된 항목을 요구하지 않는다', () => {
+  const r = validFinal();
+  for (const key of ['intervention', 'response', 'evaluation', 'plan', 'risk', 'nextAppointment', 'approver']) {
+    assert.ok(!(key in r), key);
+  }
+  assert.equal(validateRecord(r, { level: 'final', today: '2026-12-19' }).length, 0);
+});
+
+test('삭제 항목과 상태는 저장 데이터에 포함되지 않는다', () => {
+  const old = {
+    ...validFinal(),
+    intervention: '경청', response: '안정', evaluation: '양호', plan: '계획',
+    risk: '낮음', nextAppointment: '다음 주', approver: '승인자',
+    history: [{ at: '2026-12-19T00:00:00.000Z', action: 'drive-save', by: 'a@mirezium.com', revision: 1, status: 'final' }],
+  };
+  const normalized = normalizeRecord(old);
+  const saved = sanitizeRecordForSave(old);
+  for (const key of ['intervention', 'response', 'evaluation', 'plan', 'risk', 'nextAppointment', 'approver']) {
+    assert.ok(!(key in normalized), `normalize ${key}`);
+    assert.ok(!(key in saved), `save ${key}`);
+  }
+  assert.ok(!('status' in saved));
+  assert.ok(!('status' in saved.history[0]));
+  assert.equal(saved.notes, '수퍼비전 내용');
 });
 
 test('자동정리 미확인 시 최종확정 차단', () => {
@@ -69,9 +95,36 @@ test('마스킹: 패턴과 대상자명, 건수', () => {
 
 test('자동정리는 원문에 없는 평가 문구를 지어내지 않음', () => {
   const result = analyzeLocallyBuiltIn('오늘 잠을 잘 못 잤다고 했다. 식사는 했다.', {});
-  assert.equal(result.evaluation, '');
-  assert.equal(result.plan, '');
   assert.ok(!result.result.includes('정서적으로 지지'));
+  for (const key of ['intervention', 'response', 'evaluation', 'plan', 'risk', 'nextAppointment', 'approver']) {
+    assert.ok(!(key in result), key);
+  }
+});
+
+test('자동정리: 삭제 항목 라벨은 남은 항목으로 합쳐지고 비고는 수퍼비전으로 간다', () => {
+  const raw = [
+    '상담 주제: 수면 어려움',
+    '상담 내용: 잠을 못 잔다고 했다.',
+    '대상자 반응: 고개를 끄덕였다.',
+    '개입: 수면 위생을 안내했다.',
+    '평가: 경과 관찰이 필요하다.',
+    '향후 계획: 다음 상담에서 확인한다.',
+    '위험/안전: 낮음',
+    '다음 약속: 다음 주 화요일',
+    '승인자: 시설장',
+    '비고: 보호자 연락 예정',
+  ].join('\n');
+  const result = analyzeLocallyBuiltIn(raw, {});
+  assert.ok(result.content.includes('고개를 끄덕였다'));
+  assert.ok(result.result.includes('수면 위생을 안내했다'));
+  assert.ok(result.result.includes('경과 관찰이 필요하다'));
+  assert.ok(result.result.includes('다음 상담에서 확인한다'));
+  assert.ok(result.notes.includes('낮음'));
+  assert.ok(result.notes.includes('다음 주 화요일'));
+  assert.ok(result.notes.includes('보호자 연락 예정'));
+  for (const key of ['intervention', 'response', 'evaluation', 'plan', 'risk', 'nextAppointment', 'approver']) {
+    assert.ok(!(key in result), key);
+  }
 });
 
 test('대상자 목록 구/신 형식 정규화와 중복 제거', () => {
@@ -129,18 +182,26 @@ test('로컬 AI 주소는 localhost 계열만 허용', () => {
   assert.throws(() => assertLocalServiceUrl('not a url'));
 });
 
-test('새 항목이 Word 왕복에서 유지된다', () => {
+test('Word 출력·내장 데이터에 삭제 항목과 상태가 없고 수퍼비전이 있다', () => {
   const r = {
-    ...validFinal(), risk: '낮음', nextAppointment: '다음 주', approver: '승인자',
+    ...validFinal(),
+    intervention: '경청', response: '안정', evaluation: '양호', plan: '계획',
+    risk: '낮음', nextAppointment: '다음 주', approver: '승인자',
     rawSourceText: '원문',
   };
   const html = buildWordDocumentHtml(r, { includeEmbeddedRecord: true });
   const back = extractRecordFromWordHtml(html);
-  for (const key of ['intervention', 'response', 'evaluation', 'plan', 'risk', 'nextAppointment', 'approver', 'clientCode', 'status']) {
-    assert.equal(back[key], r[key], key);
+  for (const key of ['intervention', 'response', 'evaluation', 'plan', 'risk', 'nextAppointment', 'approver', 'status']) {
+    assert.ok(!(key in back), key);
   }
+  assert.equal(back.clientCode, r.clientCode);
+  assert.equal(back.notes, '수퍼비전 내용');
   assert.equal(back.rawSourceText, '');
-  assert.ok(html.includes('개입') && html.includes('승인자'));
+  assert.ok(html.includes('<th>수퍼비전</th>'));
+  assert.ok(html.includes('(상담자 의견)'));
+  assert.ok(!html.includes('<th>개입</th>') && !html.includes('<th>승인자</th>'));
+  assert.ok(!html.includes('<th>비고</th>') && !html.includes('<th>상태</th>'));
+  assert.ok(!html.includes('최종확정'));
 });
 
 test('시설 정책 값은 비어 있어도 지어내지 않는다', () => {

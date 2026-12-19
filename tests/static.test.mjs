@@ -113,3 +113,20 @@ test('캐시 버전 쿼리가 하나로 통일', () => {
 test('설정 모달 하단 고정 스타일 존재', () => {
   assert.ok(/\.app-modal \.modal-footer \{[^}]*position: sticky;[^}]*bottom: 0;/s.test(css));
 });
+
+test('양식에서 삭제 항목·상태 행이 없고 수퍼비전이 있다', () => {
+  for (const id of [
+    'fieldIntervention', 'fieldResponse', 'fieldEvaluation', 'fieldPlan',
+    'fieldRisk', 'fieldNextAppointment', 'fieldApprover',
+    'interventionChips', 'responseChips', 'planChips',
+    'viewIntervention', 'viewResponse', 'viewEvaluation', 'viewPlan',
+    'viewRisk', 'viewNextAppointment', 'viewApprover', 'viewStatus',
+  ]) {
+    assert.ok(!html.includes(`id="${id}"`), id);
+    assert.ok(!app.includes(`el('${id}')`), id);
+  }
+  assert.ok(html.includes('id="fieldStatus"')); // 화면 워크플로용 상태 선택은 유지
+  assert.ok(html.includes('수퍼비전'));
+  assert.ok(!html.includes('<th>비고</th>'));
+  assert.ok(!drive.includes('status: logRecord.status')); // appProperties에 상태 없음
+});
