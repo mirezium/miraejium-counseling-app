@@ -8,7 +8,7 @@ import {
   buildHalfHourSlots,
   getTodayIsoDate,
   formatKoreanDate,
-} from './config.js?v=20261218b';
+} from './config.js?v=20261219a';
 import {
   loadSettings,
   saveSettings,
@@ -23,7 +23,7 @@ import {
   wipeAllLocalSensitiveData,
   encryptBackupPayload,
   decryptBackupPayload,
-} from './storage.js?v=20261218b';
+} from './storage.js?v=20261219a';
 import {
   extractFolderId,
   isDriveAuthenticated,
@@ -34,17 +34,17 @@ import {
   downloadDriveFile,
   saveCounselingLogToDrive,
   syncClientsWithDrive,
-} from './googleDrive.js?v=20261218b';
+} from './googleDrive.js?v=20261219a';
 import {
   transcribeWithBrowserWhisper,
   transcribeWithLocalServer,
-} from './audioTranscriber.js?v=20261218b';
+} from './audioTranscriber.js?v=20261219a';
 import {
   maskSensitiveInfo,
   analyzeLocallyBuiltIn,
   analyzeWithLocalOllama,
-} from './journalAnalyzer.js?v=20261218b';
-import { downloadWordDocument } from './printTemplate.js?v=20261218b';
+} from './journalAnalyzer.js?v=20261219a';
+import { downloadWordDocument } from './printTemplate.js?v=20261219a';
 
 const el = (id) => document.getElementById(id);
 
@@ -52,6 +52,7 @@ function createEmptyRecord() {
   return {
     id: crypto.randomUUID ? crypto.randomUUID() : `log_${Date.now()}`,
     driveFileId: '',
+    driveFolderId: '',
     date: getTodayIsoDate(),
     counselor: '',
     client: '',
@@ -527,27 +528,16 @@ async function handleStaffLogin({ fromGate = false } = {}) {
     updateDriveAuthUi();
     showAppShell();
 
-    // 기본 폴더 경로(공유드라이브 > 구글프로그램 > 상담일지) 자동 탐색
-    if (!state.settings.sourceFolderId || !state.settings.saveFolderId) {
-      try {
-        const pathSegments = (state.settings.defaultFolderPath || '')
-          .split(/[/>]/)
-          .map((s) => s.trim())
-          .filter(Boolean);
-        const targetSegments = pathSegments.length > 0 ? pathSegments : DEFAULT_SHARED_FOLDER_PATH;
-        const resolved = await resolveSharedFolderPath(targetSegments);
-        if (resolved) {
-          state.resolvedDefaultFolder = resolved;
-        }
-      } catch {
-        state.resolvedDefaultFolder = null;
-      }
-    }
+    // 기본 폴더 경로(공유드라이브 > Google 프로그램 > 상담일지) 자동 탐색
+    await ensureDefaultFolderResolved();
 
     const folderNotice = state.resolvedDefaultFolder
       ? ` · 기본 폴더(${state.resolvedDefaultFolder.pathLabel}) 연결됨`
-      : '';
-    showToast(`${res.email} 직원 계정으로 로그인되었습니다.${folderNotice}`, 'success');
+      : ' · 기본 폴더 자동 탐색 실패([설정 / 보안]에서 폴더 URL 확인 필요)';
+    showToast(
+      `${res.email} 직원 계정으로 로그인되었습니다.${folderNotice}`,
+      state.resolvedDefaultFolder ? 'success' : 'info'
+    );
 
     const syncFolder = getActiveSaveFolderId();
     if (syncFolder) {
@@ -583,6 +573,23 @@ function formatFileSize(bytes) {
   if (num < 1024) return `${num}B`;
   if (num < 1024 * 1024) return `${(num / 1024).toFixed(1)}KB`;
   return `${(num / (1024 * 1024)).toFixed(1)}MB`;
+}
+
+async function ensureDefaultFolderResolved() {
+  if (state.resolvedDefaultFolder?.id) return state.resolvedDefaultFolder;
+  try {
+    const pathSegments = (state.settings.defaultFolderPath || '')
+      .split(/[/>]/)
+      .map((s) => s.trim())
+      .filter(Boolean);
+    const targetSegments = pathSegments.length > 0 ? pathSegments : DEFAULT_SHARED_FOLDER_PATH;
+    const resolved = await resolveSharedFolderPath(targetSegments);
+    state.resolvedDefaultFolder = resolved || null;
+    return state.resolvedDefaultFolder;
+  } catch {
+    state.resolvedDefaultFolder = null;
+    return null;
+  }
 }
 
 function getActiveSourceFolderId() {
@@ -708,6 +715,7 @@ async function loadSelectedDriveFile(file, buttonEl) {
         ...createEmptyRecord(),
         ...downloaded.json,
         driveFileId: file.id,
+        driveFolderId: file.parents?.[0] || downloaded.json?.driveFolderId || '',
       };
       syncFormFromRecord();
       setSaveState('드라이브 일지 불러옴');
@@ -750,10 +758,18 @@ async function handleSaveToDrive() {
     const ok = await ensureDriveAuth();
     if (!ok) return;
 
-    await handleSaveLocal();
+    await ensureDefaultFolderResolved();
     const saveFolder = getActiveSaveFolderId();
-    const driveFileId = await saveCounselingLogToDrive(state.record, saveFolder);
-    state.record.driveFileId = driveFileId;
+    if (!saveFolder) {
+      throw new Error(
+        "저장할 폴더(공유드라이브 > Google 프로그램 > 상담일지)를 찾지 못했습니다. [설정 / 보안]에서 폴더 URL을 확인해 주세요."
+      );
+    }
+
+    await handleSaveLocal();
+    const savedDrive = await saveCounselingLogToDrive(state.record, saveFolder);
+    state.record.driveFileId = savedDrive.fileId;
+    state.record.driveFolderId = savedDrive.folderId;
     await saveLogRecord(state.record);
 
     if (saveFolder && state.clients.length > 0) {
@@ -761,8 +777,12 @@ async function handleSaveToDrive() {
     }
 
     state.isDirty = false;
-    setSaveState('드라이브 저장 완료');
-    showToast('시설 구글 드라이브에 상담일지가 저장되었습니다.', 'success');
+    setSaveState('드라이브 워드 저장 완료');
+    const folderLabel =
+      state.resolvedDefaultFolder && saveFolder === state.resolvedDefaultFolder.id
+        ? state.resolvedDefaultFolder.pathLabel
+        : '지정 폴더';
+    showToast(`${folderLabel}에 워드 파일(${savedDrive.fileName})로 저장되었습니다.`, 'success');
   } catch (err) {
     showToast(`드라이브 저장 실패: ${err.message}`, 'error');
   }
@@ -901,6 +921,7 @@ function saveSettingsFromModal() {
     ollamaModel: el('settingOllamaModel').value.trim() || 'qwen2.5:7b',
     sharedPcMode: el('settingSharedPcMode').checked,
   };
+  state.resolvedDefaultFolder = null;
   saveSettings(state.settings);
   el('settingsModal').close();
   showToast('설정이 저장되었습니다.', 'success');

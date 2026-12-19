@@ -1,4 +1,9 @@
-import { AUDIO_EXTENSIONS, TEXT_EXTENSIONS, ALLOWED_EMAIL_DOMAIN } from './config.js?v=20261218b';
+import { AUDIO_EXTENSIONS, TEXT_EXTENSIONS, ALLOWED_EMAIL_DOMAIN } from './config.js?v=20261219a';
+import {
+  buildWordDocumentHtml,
+  buildWordFileName,
+  extractRecordFromWordHtml,
+} from './printTemplate.js?v=20261219a';
 
 const DRIVE_API_BASE = 'https://www.googleapis.com/drive/v3';
 const DRIVE_UPLOAD_BASE = 'https://www.googleapis.com/upload/drive/v3';
@@ -140,7 +145,7 @@ export function classifyDriveFile(file) {
   }
   if (
     file.appProperties?.miraejiumType === 'counseling_log' ||
-    (nameLower.startsWith('상담일지_') && nameLower.endsWith('.json'))
+    (nameLower.startsWith('상담일지_') && (nameLower.endsWith('.doc') || nameLower.endsWith('.json')))
   ) {
     return 'logs';
   }
@@ -166,24 +171,74 @@ function escapeDriveQueryValue(val) {
     .replace(/'/g, "\\'");
 }
 
+function normalizeFolderKey(val) {
+  return String(val || '').replace(/\s+/g, '').toLowerCase();
+}
+
+async function listChildFolders(parentIds = [], { driveId = '' } = {}) {
+  const qParts = ['trashed = false', "mimeType = 'application/vnd.google-apps.folder'"];
+  if (parentIds && parentIds.length > 0) {
+    const parentClause = parentIds.map((pid) => `'${pid}' in parents`).join(' or ');
+    qParts.push(`(${parentClause})`);
+  }
+
+  const params = new URLSearchParams({
+    q: qParts.join(' and '),
+    pageSize: '200',
+    supportsAllDrives: 'true',
+    includeItemsFromAllDrives: 'true',
+    fields: 'files(id,name,driveId,parents)',
+  });
+  if (driveId) {
+    params.set('corpora', 'drive');
+    params.set('driveId', driveId);
+  } else {
+    params.set('corpora', 'allDrives');
+  }
+
+  const resp = await driveFetch(`${DRIVE_API_BASE}/files?${params.toString()}`);
+  const data = await resp.json();
+  return data.files || [];
+}
+
+function matchFoldersByName(folders, targetSegment) {
+  const exactTrimmed = targetSegment.trim();
+  const exactHits = folders.filter((f) => (f.name || '').trim() === exactTrimmed);
+  if (exactHits.length > 0) return exactHits;
+
+  const targetKey = normalizeFolderKey(exactTrimmed);
+  return folders.filter((f) => normalizeFolderKey(f.name) === targetKey);
+}
+
 /**
- * 공유드라이브 -> 구글프로그램 -> 상담일지 폴더 ID 자동 탐색
+ * 공유드라이브 -> Google 프로그램 -> 상담일지 폴더 ID 자동 탐색
  */
-export async function resolveSharedFolderPath(pathSegments = ['구글프로그램', '상담일지']) {
+export async function resolveSharedFolderPath(pathSegments = ['Google 프로그램', '상담일지']) {
   if (!Array.isArray(pathSegments) || pathSegments.length === 0) return null;
 
-  // 1) 첫 번째 세그먼트가 공유 드라이브 자체 이름인 경우 확인
+  const cleanedSegments = pathSegments
+    .map((s) => String(s || '').trim())
+    .filter(Boolean);
+  if (
+    cleanedSegments.length > 1 &&
+    (cleanedSegments[0] === '공유드라이브' || cleanedSegments[0] === '공유 드라이브')
+  ) {
+    cleanedSegments.shift();
+  }
+  if (cleanedSegments.length === 0) return null;
+
   let sharedDrives = [];
   try {
-    const drivesResp = await driveFetch(`${DRIVE_API_BASE}/drives?pageSize=50`);
+    const drivesResp = await driveFetch(`${DRIVE_API_BASE}/drives?pageSize=100`);
     const drivesData = await drivesResp.json();
     sharedDrives = drivesData.drives || [];
   } catch {
     sharedDrives = [];
   }
 
+  // 1) 첫 번째 세그먼트가 공유 드라이브 자체 이름인 경우 (예: 공유드라이브 'Google 프로그램' > 폴더 '상담일지')
   const matchedDrive = sharedDrives.find(
-    (d) => (d.name || '').trim() === pathSegments[0].trim()
+    (d) => normalizeFolderKey(d.name) === normalizeFolderKey(cleanedSegments[0])
   );
 
   if (matchedDrive) {
@@ -191,26 +246,15 @@ export async function resolveSharedFolderPath(pathSegments = ['구글프로그�
     const walkedNames = [matchedDrive.name];
     let ok = true;
 
-    for (let i = 1; i < pathSegments.length; i++) {
-      const targetName = escapeDriveQueryValue(pathSegments[i].trim());
-      const params = new URLSearchParams({
-        q: `trashed = false and mimeType = 'application/vnd.google-apps.folder' and name = '${targetName}' and '${parentId}' in parents`,
-        corpora: 'drive',
-        driveId: matchedDrive.id,
-        supportsAllDrives: 'true',
-        includeItemsFromAllDrives: 'true',
-        pageSize: '10',
-        fields: 'files(id,name)',
-      });
-      const resp = await driveFetch(`${DRIVE_API_BASE}/files?${params.toString()}`);
-      const data = await resp.json();
-      const hit = data.files?.[0];
-      if (!hit) {
+    for (let i = 1; i < cleanedSegments.length; i++) {
+      const children = await listChildFolders([parentId], { driveId: matchedDrive.id });
+      const hits = matchFoldersByName(children, cleanedSegments[i]);
+      if (hits.length === 0) {
         ok = false;
         break;
       }
-      parentId = hit.id;
-      walkedNames.push(hit.name);
+      parentId = hits[0].id;
+      walkedNames.push(hits[0].name);
     }
 
     if (ok) {
@@ -222,35 +266,65 @@ export async function resolveSharedFolderPath(pathSegments = ['구글프로그�
     }
   }
 
-  // 2) 일반 폴더 계층(공유 드라이브 내부 폴더 또는 내 드라이브 폴더)으로 순차 탐색
+  // 2) 임의의 공유 드라이브 내부 루트 폴더에서 순차 탐색 (예: 공유드라이브 > 'Google 프로그램' > '상담일지')
+  for (const drive of sharedDrives) {
+    let currentParents = [drive.id];
+    const walkedNames = [];
+    let ok = true;
+
+    for (const seg of cleanedSegments) {
+      const children = await listChildFolders(currentParents, { driveId: drive.id });
+      const hits = matchFoldersByName(children, seg);
+      if (hits.length === 0) {
+        ok = false;
+        break;
+      }
+      currentParents = hits.map((h) => h.id);
+      walkedNames.push(hits[0].name);
+    }
+
+    if (ok) {
+      return {
+        id: currentParents[0],
+        name: walkedNames[walkedNames.length - 1],
+        pathLabel: `공유드라이브(${drive.name}) > ${walkedNames.join(' > ')}`,
+      };
+    }
+  }
+
+  // 3) 전체 드라이브 폴더 계층(공유 드라이브 깊은 하위 폴더 또는 내 드라이브)에서 순차 탐색
   let currentParents = null;
   const walkedNames = [];
 
-  for (const segment of pathSegments) {
-    const targetName = escapeDriveQueryValue(segment.trim());
-    const qParts = [
-      'trashed = false',
-      "mimeType = 'application/vnd.google-apps.folder'",
-      `name = '${targetName}'`,
-    ];
-    if (currentParents && currentParents.length > 0) {
-      const parentClause = currentParents.map((pid) => `'${pid}' in parents`).join(' or ');
-      qParts.push(`(${parentClause})`);
+  for (const seg of cleanedSegments) {
+    let candidates = [];
+    if (currentParents) {
+      candidates = await listChildFolders(currentParents);
+    } else {
+      const escaped = escapeDriveQueryValue(seg);
+      const exactParams = new URLSearchParams({
+        q: `trashed = false and mimeType = 'application/vnd.google-apps.folder' and name = '${escaped}'`,
+        corpora: 'allDrives',
+        supportsAllDrives: 'true',
+        includeItemsFromAllDrives: 'true',
+        pageSize: '50',
+        fields: 'files(id,name,driveId,parents)',
+      });
+      const resp = await driveFetch(`${DRIVE_API_BASE}/files?${exactParams.toString()}`);
+      const data = await resp.json();
+      candidates = data.files || [];
+
+      if (candidates.length === 0) {
+        candidates = await listChildFolders([]);
+      }
     }
-    const params = new URLSearchParams({
-      q: qParts.join(' and '),
-      corpora: 'allDrives',
-      supportsAllDrives: 'true',
-      includeItemsFromAllDrives: 'true',
-      pageSize: '20',
-      fields: 'files(id,name,driveId)',
-    });
-    const resp = await driveFetch(`${DRIVE_API_BASE}/files?${params.toString()}`);
-    const data = await resp.json();
-    const hits = data.files || [];
+
+    const hits = matchFoldersByName(candidates, seg);
     if (hits.length === 0) {
       return null;
     }
+    // 공유 드라이브(driveId 보유)에 속한 폴더를 우선 선택
+    hits.sort((a, b) => Number(Boolean(b.driveId)) - Number(Boolean(a.driveId)));
     currentParents = hits.map((h) => h.id);
     walkedNames.push(hits[0].name);
   }
@@ -258,7 +332,7 @@ export async function resolveSharedFolderPath(pathSegments = ['구글프로그�
   return {
     id: currentParents[0],
     name: walkedNames[walkedNames.length - 1],
-    pathLabel: walkedNames.join(' > '),
+    pathLabel: `공유드라이브 > ${walkedNames.join(' > ')}`,
   };
 }
 
@@ -336,19 +410,34 @@ export async function downloadDriveFile(file) {
 
   const text = await resp.text();
   if (category === 'logs') {
-    return { kind: 'log', json: JSON.parse(text), fileName: file.name };
+    const embedded = extractRecordFromWordHtml(text);
+    if (embedded) {
+      return { kind: 'log', json: embedded, fileName: file.name };
+    }
+    try {
+      return { kind: 'log', json: JSON.parse(text), fileName: file.name };
+    } catch {
+      throw new Error('이 워드 파일에는 앱 편집 데이터가 포함되어 있지 않아 텍스트로만 확인할 수 있습니다.');
+    }
   }
   return { kind: 'text', text, fileName: file.name };
 }
 
 /**
- * Multipart upload로 JSON 또는 텍스트 파일 생성/업데이트
+ * Multipart upload로 파일 생성/업데이트 (JSON 또는 Word .doc)
  */
-async function upsertDriveJsonFile({ fileId = '', name, folderId = '', dataObj, appProperties = {} }) {
+async function upsertDriveFile({
+  fileId = '',
+  name,
+  folderId = '',
+  mimeType = 'application/json',
+  contentText = '',
+  appProperties = {},
+}) {
   const cleanFolderId = extractFolderId(folderId);
   const metadata = {
     name,
-    mimeType: 'application/json',
+    mimeType,
     appProperties,
   };
   if (!fileId && cleanFolderId) {
@@ -362,9 +451,9 @@ async function upsertDriveJsonFile({ fileId = '', name, folderId = '', dataObj, 
     '',
     JSON.stringify(metadata),
     `--${boundary}`,
-    'Content-Type: application/json; charset=UTF-8',
+    `Content-Type: ${mimeType}; charset=UTF-8`,
     '',
-    JSON.stringify(dataObj, null, 2),
+    contentText,
     `--${boundary}--`,
   ].join('\r\n');
 
@@ -383,26 +472,36 @@ async function upsertDriveJsonFile({ fileId = '', name, folderId = '', dataObj, 
   return resp.json();
 }
 
-function sanitizeFileSegment(str) {
-  return (str || '미지정')
-    .trim()
-    .replace(/[\\/:*?"<>|]/g, '_')
-    .slice(0, 30);
-}
-
 /**
- * 완성된 상담일지를 시설 구글 드라이브에 저장 (동일 ID 파일이 있으면 업데이트)
+ * 완성된 상담일지를 지정된 시설 구글 드라이브 폴더에 Word(.doc) 파일로 저장
  */
 export async function saveCounselingLogToDrive(logRecord, saveFolderId) {
-  const datePart = sanitizeFileSegment(logRecord.date || '날짜미상');
-  const clientPart = sanitizeFileSegment(logRecord.client || '대상자미상');
-  const fileName = `상담일지_${datePart}_${clientPart}_${logRecord.id.slice(0, 8)}.json`;
+  const cleanFolderId = extractFolderId(saveFolderId);
+  if (!cleanFolderId) {
+    throw new Error(
+      "저장할 대상 폴더(공유드라이브 > Google 프로그램 > 상담일지)를 찾지 못했습니다. 드라이브 공유 권한을 확인하거나 [설정 / 보안]에서 폴더 URL을 직접 입력해 주세요."
+    );
+  }
 
-  const saved = await upsertDriveJsonFile({
-    fileId: logRecord.driveFileId || '',
+  const fileName = buildWordFileName(logRecord, { includeUniqueSuffix: true });
+  // 기존에 다른 폴더나 루트에 잘못 저장된 기록이라면 지정 폴더(cleanFolderId)에 새로 생성
+  const canUpdateSameFolder = Boolean(
+    logRecord.driveFileId && logRecord.driveFolderId === cleanFolderId
+  );
+  const targetFileId = canUpdateSameFolder ? logRecord.driveFileId : '';
+
+  const recordToEmbed = {
+    ...logRecord,
+    driveFolderId: cleanFolderId,
+  };
+  const wordHtml = `\ufeff${buildWordDocumentHtml(recordToEmbed, { includeEmbeddedRecord: true })}`;
+
+  const saved = await upsertDriveFile({
+    fileId: targetFileId,
     name: fileName,
-    folderId: saveFolderId,
-    dataObj: logRecord,
+    folderId: cleanFolderId,
+    mimeType: 'application/msword',
+    contentText: wordHtml,
     appProperties: {
       miraejiumType: 'counseling_log',
       counselingDate: logRecord.date || '',
@@ -410,7 +509,11 @@ export async function saveCounselingLogToDrive(logRecord, saveFolderId) {
     },
   });
 
-  return saved.id;
+  return {
+    fileId: saved.id,
+    folderId: cleanFolderId,
+    fileName,
+  };
 }
 
 /**
@@ -458,14 +561,19 @@ export async function syncClientsWithDrive(localClients, folderId) {
     new Set([...(localClients || []), ...remoteClients].map((s) => String(s).trim()).filter(Boolean))
   ).slice(0, 200);
 
-  await upsertDriveJsonFile({
+  await upsertDriveFile({
     fileId: existing?.id || '',
     name: CLIENTS_SYNC_FILENAME,
     folderId: cleanFolderId,
-    dataObj: {
-      updatedAt: new Date().toISOString(),
-      clients: merged,
-    },
+    mimeType: 'application/json',
+    contentText: JSON.stringify(
+      {
+        updatedAt: new Date().toISOString(),
+        clients: merged,
+      },
+      null,
+      2
+    ),
     appProperties: {
       miraejiumType: 'clients_registry',
     },

@@ -1,4 +1,4 @@
-import { DEFAULT_SETTINGS } from './config.js?v=20261218b';
+import { DEFAULT_SETTINGS } from './config.js?v=20261219a';
 
 const DB_NAME = 'miraejium_counseling_db';
 const DB_VERSION = 1;
@@ -32,11 +32,16 @@ export function loadSettings() {
     const raw = localStorage.getItem(SETTINGS_KEY);
     if (!raw) return { ...DEFAULT_SETTINGS };
     const parsed = JSON.parse(raw);
+    const rawPath = (parsed.defaultFolderPath || '').trim();
+    const normalizedPath =
+      !rawPath || rawPath === '구글프로그램/상담일지' || rawPath === '구글프로그램 > 상담일지'
+        ? DEFAULT_SETTINGS.defaultFolderPath
+        : rawPath;
     return {
       ...DEFAULT_SETTINGS,
       ...parsed,
       googleClientId: parsed.googleClientId?.trim() || DEFAULT_SETTINGS.googleClientId,
-      defaultFolderPath: parsed.defaultFolderPath?.trim() || DEFAULT_SETTINGS.defaultFolderPath,
+      defaultFolderPath: normalizedPath,
     };
   } catch {
     return { ...DEFAULT_SETTINGS };

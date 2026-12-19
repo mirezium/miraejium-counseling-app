@@ -1,4 +1,4 @@
-import { formatKoreanDate } from './config.js?v=20261218b';
+import { formatKoreanDate } from './config.js?v=20261219a';
 
 function escapeHtml(str) {
   return String(str || '')
@@ -10,21 +10,73 @@ function escapeHtml(str) {
     .replace(/\n/g, '<br/>');
 }
 
-/**
- * 첨부 PDF '미래지움 상담일지' 양식과 동일한 Word 호환(.doc) HTML 문서 생성
- */
-export function downloadWordDocument(record) {
-  const dateDisplay = formatKoreanDate(record.date);
-  const fileNameDate = (record.date || '날짜미상').replace(/-/g, '');
-  const fileNameClient = (record.client || '대상자').replace(/[\\/:*?"<>|]/g, '_');
+function encodeBase64Utf8(text) {
+  const bytes = new TextEncoder().encode(text);
+  let bin = '';
+  for (let i = 0; i < bytes.length; i++) {
+    bin += String.fromCharCode(bytes[i]);
+  }
+  return btoa(bin);
+}
 
-  const htmlDoc = `<!DOCTYPE html>
+function decodeBase64Utf8(b64) {
+  const bin = atob(b64);
+  const bytes = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) {
+    bytes[i] = bin.charCodeAt(i);
+  }
+  return new TextDecoder().decode(bytes);
+}
+
+function formatMethodLabel(record) {
+  if (record.method === '기타 상담' && record.methodEtc?.trim()) {
+    return `기타 상담 (${record.methodEtc.trim()})`;
+  }
+  return record.method || '';
+}
+
+function formatTypeLabel(record) {
+  if (record.type === '기타 상담' && record.typeEtc?.trim()) {
+    return `기타 상담 (${record.typeEtc.trim()})`;
+  }
+  return record.type || '';
+}
+
+export function sanitizeWordFileSegment(str, fallback = '미지정') {
+  return (str || fallback)
+    .trim()
+    .replace(/[\\/:*?"<>|]/g, '_')
+    .slice(0, 30);
+}
+
+export function buildWordFileName(record, { includeUniqueSuffix = false } = {}) {
+  const datePart = sanitizeWordFileSegment((record.date || '날짜미상').replace(/-/g, ''), '날짜미상');
+  const clientPart = sanitizeWordFileSegment(record.client || '대상자', '대상자');
+  if (includeUniqueSuffix && record.id) {
+    return `상담일지_${datePart}_${clientPart}_${String(record.id).slice(0, 6)}.doc`;
+  }
+  return `상담일지_${datePart}_${clientPart}.doc`;
+}
+
+/**
+ * 첨부 PDF '미래지움 상담일지' 양식과 동일한 Word 호환(.doc) HTML 문서 문자열 생성
+ */
+export function buildWordDocumentHtml(record, { includeEmbeddedRecord = true } = {}) {
+  const dateDisplay = formatKoreanDate(record.date);
+  let embeddedComment = '';
+  if (includeEmbeddedRecord) {
+    const cleanRecord = { ...record };
+    const encoded = encodeBase64Utf8(JSON.stringify(cleanRecord));
+    embeddedComment = `\n<!-- MIRAEJIUM_RECORD_B64:${encoded} -->`;
+  }
+
+  return `<!DOCTYPE html>
 <html xmlns:o="urn:schemas-microsoft-com:office:office"
       xmlns:w="urn:schemas-microsoft-com:office:word"
       xmlns="http://www.w3.org/TR/REC-html40">
 <head>
 <meta charset="utf-8" />
-<title>상담일지_${escapeHtml(record.client)}</title>
+<title>상담일지_${escapeHtml(record.client)}</title>${embeddedComment}
 <style>
   @page { size: A4 portrait; margin: 16mm 15mm; }
   body { font-family: "맑은 고딕", "Malgun Gothic", sans-serif; color: #111; }
@@ -63,9 +115,9 @@ export function downloadWordDocument(record) {
     </tr>
     <tr>
       <th>상담방법</th>
-      <td>${escapeHtml(record.method)}</td>
+      <td>${escapeHtml(formatMethodLabel(record))}</td>
       <th>상담유형</th>
-      <td>${escapeHtml(record.type)}</td>
+      <td>${escapeHtml(formatTypeLabel(record))}</td>
     </tr>
     <tr>
       <th>상담시간</th>
@@ -91,12 +143,28 @@ export function downloadWordDocument(record) {
   <div class="brand">미래지움</div>
 </body>
 </html>`;
+}
 
+/**
+ * 드라이브에 저장된 워드(.doc) 파일에서 내장된 상담일지 JSON 복원
+ */
+export function extractRecordFromWordHtml(htmlText) {
+  const match = /<!--\s*MIRAEJIUM_RECORD_B64:([A-Za-z0-9+/=]+)\s*-->/.exec(htmlText || '');
+  if (!match) return null;
+  try {
+    return JSON.parse(decodeBase64Utf8(match[1]));
+  } catch {
+    return null;
+  }
+}
+
+export function downloadWordDocument(record) {
+  const htmlDoc = buildWordDocumentHtml(record, { includeEmbeddedRecord: true });
   const blob = new Blob(['\ufeff', htmlDoc], { type: 'application/msword;charset=utf-8' });
   const url = URL.createObjectURL(blob);
   const a = document.createElement('a');
   a.href = url;
-  a.download = `상담일지_${fileNameDate}_${fileNameClient}.doc`;
+  a.download = buildWordFileName(record);
   document.body.appendChild(a);
   a.click();
   a.remove();
