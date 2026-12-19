@@ -10,7 +10,7 @@
   <title>상담일지앱 - 미래지움</title>
   <meta name="description" content="미래지움 직원 전용 상담일지 작성 도구" />
   <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Crect width='16' height='16' fill='%232f6f4f'/%3E%3C/svg%3E" />
-  <link rel="stylesheet" href="./styles.css?v=20261219d" />
+  <link rel="stylesheet" href="./styles.css?v=20261219e" />
   <script src="https://accounts.google.com/gsi/client" async defer></script>
 </head>
 <body>
@@ -198,6 +198,7 @@
               ✨ 일지 자동 완성
             </button>
           </div>
+          <p class="helper-text">자동완성은 상담 주제·상담 내용(내담자가 말한 내용)·상담 결과(상담자가 말한 내용)만 채우고, 문장 끝말은 '~함.'으로 통일합니다. 수퍼비전은 자동완성되지 않으니 작성자가 직접 기입하세요.</p>
           <p class="helper-text">마스킹은 전화번호·주민번호·이메일·대상자명 등 일부 패턴만 가리는 보조 기능입니다. 적용 전 건수를 확인하고, 원문 전체를 직접 확인하세요.</p>
           <div class="btn-group">
             <button id="btnPreviewMask" class="btn btn-outline btn-sm" type="button">마스킹 미리보기</button>
@@ -296,12 +297,12 @@
 
           <div class="form-field">
             <label for="fieldContent">상담 내용 <span class="required-mark" aria-hidden="true">*</span></label>
-            <textarea id="fieldContent" rows="8" placeholder="자동 완성된 상담 내용을 확인하고 필요 시 수정하세요."></textarea>
+            <textarea id="fieldContent" rows="8" placeholder="내담자가 말한 내용이 자동 완성됩니다. 확인하고 필요 시 수정하세요."></textarea>
           </div>
 
           <div class="form-field">
             <label for="fieldResult">상담 결과 (상담자 의견)</label>
-            <textarea id="fieldResult" rows="4" placeholder="상담자 소견을 입력하세요."></textarea>
+            <textarea id="fieldResult" rows="4" placeholder="상담자가 말한 내용이 자동 완성됩니다. 확인하고 필요 시 수정하세요."></textarea>
           </div>
 
           <div class="form-grid-2">
@@ -316,8 +317,8 @@
           </div>
 
           <div class="form-field">
-            <label for="fieldNotes">수퍼비전 (선택)</label>
-            <textarea id="fieldNotes" rows="3" placeholder="수퍼비전 내용을 입력하세요."></textarea>
+            <label for="fieldNotes">수퍼비전 (선택, 작성자 직접 기입)</label>
+            <textarea id="fieldNotes" rows="3" placeholder="자동완성되지 않습니다. 작성자가 직접 입력하세요."></textarea>
           </div>
         </div>
       </section>
@@ -590,6 +591,6 @@
   <div id="toastContainer" class="toast-container no-print" aria-live="polite"></div>
 
   <noscript><p class="noscript-msg">이 앱은 JavaScript가 필요합니다. 브라우저에서 JavaScript를 허용해 주세요.</p></noscript>
-  <script type="module" src="./js/app.js?v=20261219d"></script>
+  <script type="module" src="./js/app.js?v=20261219e"></script>
 </body>
 </html>

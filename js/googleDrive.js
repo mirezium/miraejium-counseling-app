@@ -1,10 +1,10 @@
-import { AUDIO_EXTENSIONS, TEXT_EXTENSIONS, ALLOWED_EMAIL_DOMAIN } from './config.js?v=20261219d';
+import { AUDIO_EXTENSIONS, TEXT_EXTENSIONS, ALLOWED_EMAIL_DOMAIN } from './config.js?v=20261219e';
 import {
   buildWordDocumentHtml,
   buildWordFileName,
   extractRecordFromWordHtml,
-} from './printTemplate.js?v=20261219d';
-import { normalizeClientList } from './record.js?v=20261219d';
+} from './printTemplate.js?v=20261219e';
+import { normalizeClientList } from './record.js?v=20261219e';
 
 const DRIVE_API_BASE = 'https://www.googleapis.com/drive/v3';
 const DRIVE_UPLOAD_BASE = 'https://www.googleapis.com/upload/drive/v3';

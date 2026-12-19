@@ -1,5 +1,5 @@
-import { formatKoreanDate } from './config.js?v=20261219d';
-import { clientFileLabel, sanitizeFileSegment, sanitizeRecordForSave } from './record.js?v=20261219d';
+import { formatKoreanDate } from './config.js?v=20261219e';
+import { clientFileLabel, sanitizeFileSegment, sanitizeRecordForSave } from './record.js?v=20261219e';
 
 function escapeHtml(str) {
   return String(str || '')
