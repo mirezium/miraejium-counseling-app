@@ -1145,3 +1145,83 @@ textarea {
     height: 92px !important;
   }
 }
+
+/* === 2026-12-19 검토 반영: 접근성·모바일·인쇄 === */
+.col-label { width: 17%; }
+.col-half { width: 33%; }
+.col-body { width: 83%; }
+.required-mark { color: #b3261e; font-weight: 700; }
+.consent-row { display: flex; margin: 10px 0; }
+.error-summary {
+  border: 2px solid #b3261e;
+  background: #fdecea;
+  color: #5f1410;
+  border-radius: 10px;
+  padding: 12px 16px;
+  margin-bottom: 12px;
+}
+.error-summary ul { margin: 6px 0 0; padding-left: 18px; }
+[aria-invalid="true"] { outline: 2px solid #b3261e; outline-offset: 1px; }
+button, .btn, .chip-btn, .tab-btn, .source-btn { min-height: 44px; }
+.btn-sm, .chip-btn-sm { min-height: 44px; padding-top: 8px; padding-bottom: 8px; }
+.btn-icon { min-width: 44px; min-height: 44px; }
+input, select, textarea { font-size: 16px; }
+:focus-visible { outline: 3px solid #1a73e8; outline-offset: 2px; }
+.app-modal { max-height: min(92vh, 920px); }
+.app-modal .modal-header {
+  position: sticky;
+  top: 0;
+  background: #ffffff;
+  z-index: 2;
+}
+.app-modal .modal-footer {
+  position: sticky;
+  bottom: 0;
+  background: #ffffff;
+  padding-top: 10px;
+}
+.sheet-table tr { break-inside: auto; }
+.sheet-table td { overflow-wrap: anywhere; word-break: break-word; }
+.counseling-sheet { min-height: auto; }
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: 0.01ms !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}
+@media (max-width: 680px) {
+  .client-selector-row, .time-selector-row { flex-wrap: wrap; }
+  .client-selector-row > *, .time-selector-row > * { flex: 1 1 140px; }
+  .preview-toolbar .btn-group { flex-wrap: wrap; }
+}
+@media print {
+  .counseling-sheet { min-height: auto !important; }
+  .sheet-table tr { break-inside: auto; page-break-inside: auto; }
+  .sheet-table th, .sheet-table td { overflow-wrap: anywhere; }
+}
+.row-topic th, .row-topic td { height: auto; min-height: 46px; }
+.row-content th, .row-content td { height: auto; min-height: 200px; }
+.row-result th, .row-result td { height: auto; min-height: 90px; }
+@media print {
+  .counseling-sheet { height: auto !important; page-break-after: auto; }
+  .row-content th, .row-content td { height: auto !important; min-height: 160px; }
+  .row-result th, .row-result td { height: auto !important; min-height: 80px; }
+  .row-notes th, .row-notes td { height: auto !important; min-height: 56px; }
+}
+
+/* === 2차 다듬기: 안내 배너·noscript·모달 하단 고정 === */
+.noscript-msg { padding: 16px; }
+.shared-pc-notice {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin: 12px 16px 0;
+}
+.shared-pc-notice.hidden { display: none; }
+.app-modal .modal-footer {
+  padding-bottom: 10px;
+  border-top: 1px solid var(--border);
+  box-shadow: 0 -6px 12px rgba(15, 23, 42, 0.08);
+}

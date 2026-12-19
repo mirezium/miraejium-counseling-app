@@ -4,6 +4,8 @@
  * 2) 내 PC 로컬 Whisper 서버 (http://127.0.0.1:8000/transcribe 등 localhost 전용)
  */
 
+import { assertLocalServiceUrl } from './config.js?v=20261219c';
+
 let whisperPipelinePromise = null;
 
 /**
@@ -103,17 +105,7 @@ export async function transcribeWithBrowserWhisper(audioBlob, onProgress) {
  * 사용자가 직접 실행한 내 PC 로컬 Whisper 서버(localhost/127.0.0.1)로만 요청
  */
 function assertLocalhostUrl(rawUrl) {
-  let parsed;
-  try {
-    parsed = new URL(rawUrl);
-  } catch {
-    throw new Error('로컬 Whisper 서버 주소 형식이 올바르지 않습니다.');
-  }
-  const allowedHosts = ['localhost', '127.0.0.1', '[::1]'];
-  if (!allowedHosts.includes(parsed.hostname)) {
-    throw new Error('개인정보 보호를 위해 로컬 Whisper 서버는 localhost 또는 127.0.0.1 주소만 허용됩니다.');
-  }
-  return parsed.toString();
+  return assertLocalServiceUrl(rawUrl, '로컬 Whisper 서버').toString();
 }
 
 export async function transcribeWithLocalServer(audioBlob, fileName, serverUrl, onProgress) {
@@ -130,8 +122,8 @@ export async function transcribeWithLocalServer(audioBlob, fileName, serverUrl, 
   });
 
   if (!resp.ok) {
-    const errText = await resp.text().catch(() => '');
-    throw new Error(`로컬 Whisper 서버 오류 (${resp.status}): ${errText || resp.statusText}`);
+    // 서버 오류 본문에 상담 내용이 섞일 수 있어 화면에 그대로 표시하지 않는다.
+    throw new Error(`로컬 Whisper 서버 오류 (${resp.status})`);
   }
 
   onProgress?.(90, '변환 결과 정리 중...');
