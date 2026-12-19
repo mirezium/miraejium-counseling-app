@@ -130,3 +130,11 @@ test('양식에서 삭제 항목·상태 행이 없고 수퍼비전이 있다', 
   assert.ok(!html.includes('<th>비고</th>'));
   assert.ok(!drive.includes('status: logRecord.status')); // appProperties에 상태 없음
 });
+
+test('수퍼비전은 작성자 직접 기입 안내가 있고 자동완성이 건드리지 않는다', () => {
+  assert.ok(html.includes('수퍼비전 (선택, 작성자 직접 기입)'));
+  assert.ok(html.includes('자동완성되지 않습니다. 작성자가 직접 입력하세요.'));
+  assert.ok(html.includes('수퍼비전은 자동완성되지 않으니 작성자가 직접 기입하세요'));
+  assert.ok(app.includes("for (const key of ['topic', 'content', 'result'])"));
+  assert.ok(!app.includes("['topic', 'content', 'result', 'notes']"));
+});

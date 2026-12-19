@@ -125,7 +125,8 @@ export function isValidIsoDate(value) {
 }
 
 /** 자동정리로 채워지는 항목. 이 항목이 바뀌면 상담자 확인 표시를 초기화한다. */
-export const AUTO_GENERATED_KEYS = ['topic', 'content', 'result', 'notes', 'rawSourceText'];
+// 수퍼비전(notes)은 작성자 직접 기입이라 자동정리 항목에 넣지 않는다.
+export const AUTO_GENERATED_KEYS = ['topic', 'content', 'result', 'rawSourceText'];
 
 /**
  * 내용 편집이 상태·자동정리 확인에 미치는 영향.

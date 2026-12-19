@@ -1,11 +1,11 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  createEmptyRecord, normalizeRecord, validateRecord, sanitizeRecordForSave,
+  createEmptyRecord, normalizeRecord, validateRecord, sanitizeRecordForSave, AUTO_GENERATED_KEYS,
   maskClientName, clientFileLabel, sanitizeFileSegment, normalizeClientList,
 } from '../js/record.js';
 import { buildWordFileName, buildWordDocumentHtml, extractRecordFromWordHtml } from '../js/printTemplate.js';
-import { maskSensitiveInfo, countMaskingChanges, analyzeLocallyBuiltIn } from '../js/journalAnalyzer.js';
+import { maskSensitiveInfo, countMaskingChanges, analyzeLocallyBuiltIn, convertSentenceToHamEnding, applyHamEndings, buildOllamaPrompt, analyzeWithLocalOllama } from '../js/journalAnalyzer.js';
 import { buildFiveMinutePoints } from '../js/config.js';
 
 const validFinal = () => ({
@@ -101,7 +101,7 @@ test('자동정리는 원문에 없는 평가 문구를 지어내지 않음', ()
   }
 });
 
-test('자동정리: 삭제 항목 라벨은 남은 항목으로 합쳐지고 비고는 수퍼비전으로 간다', () => {
+test('자동정리: 삭제 항목 라벨은 남은 항목으로 합쳐지고 수퍼비전은 자동 입력하지 않는다', () => {
   const raw = [
     '상담 주제: 수면 어려움',
     '상담 내용: 잠을 못 잔다고 했다.',
@@ -115,15 +115,107 @@ test('자동정리: 삭제 항목 라벨은 남은 항목으로 합쳐지고 비
     '비고: 보호자 연락 예정',
   ].join('\n');
   const result = analyzeLocallyBuiltIn(raw, {});
-  assert.ok(result.content.includes('고개를 끄덕였다'));
-  assert.ok(result.result.includes('수면 위생을 안내했다'));
-  assert.ok(result.result.includes('경과 관찰이 필요하다'));
-  assert.ok(result.result.includes('다음 상담에서 확인한다'));
-  assert.ok(result.notes.includes('낮음'));
-  assert.ok(result.notes.includes('다음 주 화요일'));
-  assert.ok(result.notes.includes('보호자 연락 예정'));
+  assert.equal(result.topic, '수면 어려움'); // 주제는 명사구 유지
+  assert.ok(result.content.includes('잠을 못 잔다고 함.'));
+  assert.ok(result.content.includes('고개를 끄덕였음.'));
+  // 수퍼비전/비고 라벨 내용은 유실 방지를 위해 상담 내용에 합치고 칸은 비워 둔다
+  assert.ok(result.content.includes('보호자 연락 예정임.'));
+  assert.ok(result.result.includes('수면 위생을 안내함.'));
+  assert.ok(result.result.includes('경과 관찰이 필요함.'));
+  assert.ok(result.result.includes('다음 상담에서 확인함.'));
+  assert.ok(result.result.includes('낮음.'));
+  assert.ok(result.result.includes('다음 주 화요일로 함.'));
+  assert.ok(!('notes' in result));
   for (const key of ['intervention', 'response', 'evaluation', 'plan', 'risk', 'nextAppointment', 'approver']) {
     assert.ok(!(key in result), key);
+  }
+});
+
+test('자동정리: 화자 라벨로 내담자 내용은 내용에, 상담자 내용은 결과에 분리', () => {
+  const raw = [
+    '내담자: 잠을 잘 못 자요. 요즘 힘들어요.',
+    '상담자: 수면 위생을 안내했어요. 다음 상담에서 경과를 확인하기로 했어요.',
+    '이용자: 식사는 잘 먹고 있어요.',
+    '직원: 보호자에게 연락하기로 했습니다.',
+  ].join('\n');
+  const result = analyzeLocallyBuiltIn(raw, {});
+  assert.ok(result.content.includes('잠을 잘 못 잔다고 함.'));
+  assert.ok(result.content.includes('요즘 힘듦.'));
+  assert.ok(!result.content.includes('안내함'));
+  assert.ok(result.result.includes('수면 위생을 안내함.'));
+  assert.ok(result.result.includes('경과를 확인하기로 함.'));
+  assert.ok(result.result.includes('연락하기로 함.'));
+  assert.ok(!result.result.includes('잔다고 함'));
+  assert.ok(!('notes' in result));
+  assert.ok(!result.topic.endsWith('함.'));
+});
+
+test('자동정리: 라벨 없으면 내담자 호소는 내용, 상담자 안내는 결과로 분류', () => {
+  const raw = '잠을 못 잔다고 호소했다. 요즘 불안하다고 했다. 상담자가 수면 위생을 안내했다. 다음 상담에서 경과를 확인하기로 했다.';
+  const result = analyzeLocallyBuiltIn(raw, {});
+  assert.ok(result.content.includes('호소함.'));
+  assert.ok(result.content.includes('불안하다고 함.'));
+  assert.ok(result.result.includes('안내함.'));
+  assert.ok(result.result.includes('확인하기로 함.'));
+  assert.ok(!('notes' in result));
+});
+
+test('끝말 ~함. 변환: 여러 종결 형태', () => {
+  const cases = [
+    ['잠을 잘 못 잔다고 했다.', '잠을 잘 못 잔다고 함.'],
+    ['수면 위생을 안내했습니다.', '수면 위생을 안내함.'],
+    ['다음 상담에서 경과를 확인하기로 했다', '다음 상담에서 경과를 확인하기로 함.'],
+    ['잠을 못 자요', '잠을 못 잔다고 함.'],
+    ['요즘 힘들어요.', '요즘 힘듦.'],
+    ['불안합니다', '불안함.'],
+    ['경과 관찰이 필요하다', '경과 관찰이 필요함.'],
+    ['보호자 연락 예정', '보호자 연락 예정임.'],
+    ['고개를 끄덕였다.', '고개를 끄덕였음.'],
+    ['식사를 먹었다', '식사를 먹었음.'],
+    ['이미 정리함.', '이미 정리함.'],
+    ['확인하겠습니다', '확인하기로 함.'],
+    ['- 수면 위생을 안내했다.', '- 수면 위생을 안내함.'],
+  ];
+  for (const [input, expected] of cases) {
+    assert.equal(convertSentenceToHamEnding(input), expected, input);
+  }
+  assert.equal(applyHamEndings('잠을 못 잔다고 했다.\n안내했다.'), '잠을 못 잔다고 함.\n안내함.');
+});
+
+test('수퍼비전은 자동정리 항목이 아니고 기존 입력이 보존되는 구조', () => {
+  assert.ok(!AUTO_GENERATED_KEYS.includes('notes'));
+  const result = analyzeLocallyBuiltIn('수퍼비전: 다음 회기에서 다룰 것.\n내담자: 잠을 못 자요.', {});
+  assert.ok(!('notes' in result));
+});
+
+test('Ollama 프롬프트에 notes가 없고 규칙이 명시되며 응답 notes는 무시', async () => {
+  const prompt = buildOllamaPrompt('내담자: 잠을 못 자요.', {});
+  assert.ok(!prompt.includes('"notes"'));
+  assert.ok(prompt.includes('수퍼비전은 작성자가 직접 기입'));
+  assert.ok(prompt.includes('내담자가 말한 내용'));
+  assert.ok(prompt.includes('상담자가 말한 내용'));
+  assert.ok(prompt.includes('~함.'));
+
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = async () => ({
+    ok: true,
+    json: async () => ({
+      response: JSON.stringify({
+        topic: '수면 어려움 호소.',
+        content: '잠을 잘 못 잔다고 했다.',
+        result: '수면 위생을 안내했습니다.',
+        notes: '자동으로 채워지면 안 됨',
+      }),
+    }),
+  });
+  try {
+    const result = await analyzeWithLocalOllama('내담자: 잠을 못 자요.', {}, 'http://127.0.0.1:11434', 'test');
+    assert.equal(result.topic, '수면 어려움 호소');
+    assert.equal(result.content, '잠을 잘 못 잔다고 함.');
+    assert.equal(result.result, '수면 위생을 안내함.');
+    assert.ok(!('notes' in result));
+  } finally {
+    globalThis.fetch = originalFetch;
   }
 });
 
