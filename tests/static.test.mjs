@@ -1,0 +1,115 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { readFileSync, readdirSync } from 'node:fs';
+
+const read = (rel) => readFileSync(new URL(`../${rel}`, import.meta.url), 'utf8');
+const html = read('index.html');
+const app = read('js/app.js');
+const drive = read('js/googleDrive.js');
+const css = read('styles.css');
+const readme = read('README.md');
+const jsFiles = readdirSync(new URL('../js/', import.meta.url)).filter((f) => f.endsWith('.js'));
+const allJs = jsFiles.map((f) => read(`js/${f}`)).join('\n');
+
+const ids = [...html.matchAll(/\bid="([^"]+)"/g)].map((m) => m[1]);
+const idSet = new Set(ids);
+
+test('CSP에 unsafe-inline 없음', () => {
+  assert.ok(!html.includes("'unsafe-inline'"));
+});
+
+test('비로그인 설정 버튼 없음', () => {
+  assert.ok(!html.includes('btnOpenPreLoginSettings'));
+});
+
+test('도메인 검사 엄격화', () => {
+  assert.ok(drive.includes('verified_email === true'));
+  assert.ok(drive.includes('hdOk'));
+});
+
+test('폴더 미확정 시 전체 탐색 폴백 없음', () => {
+  assert.ok(drive.includes('전체 드라이브 탐색을 중단'));
+  assert.ok(!app.includes('접근 가능한 전체 드라이브'));
+});
+
+test('중복 id 없음', () => {
+  assert.equal(ids.length, idSet.size);
+});
+
+test('app.js의 getElementById 대상이 모두 존재', () => {
+  const refs = [...app.matchAll(/\bel\('([^']+)'\)/g)].map((m) => m[1]);
+  const missing = [...new Set(refs)].filter((id) => !idSet.has(id));
+  assert.deepEqual(missing, []);
+});
+
+test('aria-labelledby/describedby와 label for 참조가 존재', () => {
+  const refs = [];
+  for (const m of html.matchAll(/aria-(?:labelledby|describedby)="([^"]+)"/g)) {
+    refs.push(...m[1].split(/\s+/));
+  }
+  for (const m of html.matchAll(/<label[^>]*\bfor="([^"]+)"/g)) refs.push(m[1]);
+  for (const m of html.matchAll(/data-close-modal="([^"]+)"/g)) refs.push(m[1]);
+  const missing = [...new Set(refs)].filter((id) => !idSet.has(id));
+  assert.deepEqual(missing, []);
+});
+
+test('인라인 이벤트 핸들러와 인라인 style 없음 (CSP 충돌 방지)', () => {
+  assert.ok(!/\son(click|load|error|submit|change|input)\s*=/i.test(html));
+  assert.ok(!/\sstyle\s*=/i.test(html));
+});
+
+test('외부 AI 엔드포인트와 분석·추적 도구 없음', () => {
+  const banned = [
+    'api.openai.com', 'generativelanguage.googleapis.com', 'api.anthropic.com',
+    'google-analytics', 'googletagmanager', 'gtag(', 'mixpanel', 'sentry',
+    'hotjar', 'connect.facebook.net', 'sendBeacon', 'WebSocket', 'XMLHttpRequest',
+  ];
+  for (const needle of banned) {
+    assert.ok(!allJs.includes(needle) && !html.includes(needle), needle);
+  }
+});
+
+test('fetch는 드라이브·localhost 경로만 사용', () => {
+  // fetch 호출 지점은 googleDrive(googleapis), 로컬 Whisper, 로컬 Ollama 3곳뿐이다.
+  const fetchSites = [...allJs.matchAll(/\bfetch\(/g)].length;
+  assert.equal(fetchSites, 3);
+  assert.ok(allJs.includes('assertLocalServiceUrl'));
+});
+
+test('console 출력과 URL 쿼리·해시에 상담 정보 없음', () => {
+  assert.ok(!/console\.(log|info|warn|error|debug)/.test(allJs));
+  assert.ok(!/location\.(search|hash)/.test(allJs));
+  assert.ok(!/history\.(pushState|replaceState)/.test(allJs));
+  assert.ok(!/navigator\.clipboard/.test(allJs));
+});
+
+test('CSP connect-src 최소 허용', () => {
+  const csp = /Content-Security-Policy"\s*\n?\s*content="([^"]+)"/.exec(html)[1];
+  assert.ok(!csp.includes('apis.google.com'));
+  assert.ok(!csp.includes('oauth2.googleapis.com'));
+  assert.ok(csp.includes("style-src 'self';"));
+  assert.ok(csp.includes('http://localhost:*'));
+  assert.ok(csp.includes('http://127.0.0.1:*'));
+});
+
+test('자리표시자 문구가 화면·README에 없음', () => {
+  assert.ok(!html.includes('[시설 확인 필요'));
+  assert.ok(!readme.includes('[시설 확인 필요'));
+});
+
+test('명칭 통일: 상담일지앱 / 공유드라이브', () => {
+  assert.ok(!html.includes('상담일지 앱'));
+  assert.ok(!html.includes('공유 드라이브'));
+  assert.ok(!readme.includes('상담일지 앱'));
+});
+
+test('캐시 버전 쿼리가 하나로 통일', () => {
+  const versions = new Set(
+    [...`${html}\n${allJs}`.matchAll(/\?v=([0-9a-z]+)/g)].map((m) => m[1])
+  );
+  assert.equal(versions.size, 1);
+});
+
+test('설정 모달 하단 고정 스타일 존재', () => {
+  assert.ok(/\.app-modal \.modal-footer \{[^}]*position: sticky;[^}]*bottom: 0;/s.test(css));
+});

@@ -1,14 +1,21 @@
-import { AUDIO_EXTENSIONS, TEXT_EXTENSIONS, ALLOWED_EMAIL_DOMAIN } from './config.js?v=20261219a';
+import { AUDIO_EXTENSIONS, TEXT_EXTENSIONS, ALLOWED_EMAIL_DOMAIN } from './config.js?v=20261219c';
 import {
   buildWordDocumentHtml,
   buildWordFileName,
   extractRecordFromWordHtml,
-} from './printTemplate.js?v=20261219a';
+} from './printTemplate.js?v=20261219c';
+import { normalizeClientList } from './record.js?v=20261219c';
 
 const DRIVE_API_BASE = 'https://www.googleapis.com/drive/v3';
 const DRIVE_UPLOAD_BASE = 'https://www.googleapis.com/upload/drive/v3';
+// 주의: auth/drive(전체) 스코프를 유지하는 이유 — 이 앱은 앱이 만들지 않은
+// 기존 공유폴더의 녹음·텍스트·일지를 탐색/열람해야 한다. drive.file 스코프는
+// 앱이 만들었거나 Picker로 사용자가 연 파일만 접근할 수 있어 기존 공유폴더
+// 탐색이 깨진다. 대신 폴더 확정 실패 시 전체 탐색으로 폴백하지 않고 중단하며
+// (fail-closed), Workspace 내부 전용 OAuth 앱 + 폴더 ACL 최소권한이 전제다.
+// 프로필 스코프는 이름 표시에만 쓰여 제거했다(이메일만 요청).
 const DRIVE_SCOPES =
-  'https://www.googleapis.com/auth/drive https://www.googleapis.com/auth/userinfo.email https://www.googleapis.com/auth/userinfo.profile';
+  'https://www.googleapis.com/auth/drive https://www.googleapis.com/auth/userinfo.email';
 const CLIENTS_SYNC_FILENAME = '_miraejium_clients.json';
 
 let accessToken = null;
@@ -85,9 +92,10 @@ export function authenticateDrive(
       try {
         const userInfo = await fetchGoogleUserInfo();
         const email = (userInfo.email || '').trim();
-        const verified = userInfo.verified_email !== false;
+        const verified = userInfo.verified_email === true;
+        const hdOk = (userInfo.hd || '').trim().toLowerCase() === allowedDomain.toLowerCase();
 
-        if (!verified || !isAllowedStaffEmail(email, allowedDomain)) {
+        if (!verified || !hdOk || !isAllowedStaffEmail(email, allowedDomain)) {
           clearDriveAuth();
           reject(
             new Error(
@@ -125,8 +133,10 @@ async function driveFetch(url, options = {}) {
   headers.set('Authorization', `Bearer ${accessToken}`);
   const resp = await fetch(url, { ...options, headers });
   if (!resp.ok) {
-    const errText = await resp.text().catch(() => '');
-    throw new Error(`구글 드라이브 요청 오류 (${resp.status}): ${errText || resp.statusText}`);
+    // 오류 본문에 파일명 등 메타데이터가 섞일 수 있어 그대로 표시하지 않는다.
+    const err = new Error(`구글 드라이브 요청 오류 (${resp.status})`);
+    err.status = resp.status;
+    throw err;
   }
   return resp;
 }
@@ -249,7 +259,8 @@ export async function resolveSharedFolderPath(pathSegments = ['Google 프로그�
     for (let i = 1; i < cleanedSegments.length; i++) {
       const children = await listChildFolders([parentId], { driveId: matchedDrive.id });
       const hits = matchFoldersByName(children, cleanedSegments[i]);
-      if (hits.length === 0) {
+      if (hits.length !== 1) {
+        // 없거나 같은 이름이 여러 개면 임의로 고르지 않는다.
         ok = false;
         break;
       }
@@ -267,6 +278,7 @@ export async function resolveSharedFolderPath(pathSegments = ['Google 프로그�
   }
 
   // 2) 임의의 공유 드라이브 내부 루트 폴더에서 순차 탐색 (예: 공유드라이브 > 'Google 프로그램' > '상담일지')
+  const driveMatches = [];
   for (const drive of sharedDrives) {
     let currentParents = [drive.id];
     const walkedNames = [];
@@ -283,14 +295,16 @@ export async function resolveSharedFolderPath(pathSegments = ['Google 프로그�
       walkedNames.push(hits[0].name);
     }
 
-    if (ok) {
-      return {
+    if (ok && currentParents.length === 1) {
+      driveMatches.push({
         id: currentParents[0],
         name: walkedNames[walkedNames.length - 1],
         pathLabel: `공유드라이브(${drive.name}) > ${walkedNames.join(' > ')}`,
-      };
+      });
     }
   }
+  if (driveMatches.length === 1) return driveMatches[0];
+  if (driveMatches.length > 1) return null; // 어느 공유드라이브인지 모호하면 중단
 
   // 3) 전체 드라이브 폴더 계층(공유 드라이브 깊은 하위 폴더 또는 내 드라이브)에서 순차 탐색
   let currentParents = null;
@@ -314,9 +328,6 @@ export async function resolveSharedFolderPath(pathSegments = ['Google 프로그�
       const data = await resp.json();
       candidates = data.files || [];
 
-      if (candidates.length === 0) {
-        candidates = await listChildFolders([]);
-      }
     }
 
     const hits = matchFoldersByName(candidates, seg);
@@ -329,6 +340,10 @@ export async function resolveSharedFolderPath(pathSegments = ['Google 프로그�
     walkedNames.push(hits[0].name);
   }
 
+  if (!currentParents || currentParents.length !== 1) {
+    // 같은 이름 폴더가 여러 개면 관리자가 폴더 URL을 직접 지정해야 한다.
+    return null;
+  }
   return {
     id: currentParents[0],
     name: walkedNames[walkedNames.length - 1],
@@ -346,6 +361,11 @@ export async function listDriveFiles({
   includeFolders = true,
 } = {}) {
   const cleanFolderId = extractFolderId(folderId);
+  if (!cleanFolderId) {
+    throw new Error(
+      '조회할 폴더가 확정되지 않아 전체 드라이브 탐색을 중단했습니다. [설정 / 보안]에서 폴더 URL을 확인해 주세요.'
+    );
+  }
   const qParts = ['trashed = false'];
 
   if (!includeFolders) {
@@ -361,17 +381,23 @@ export async function listDriveFiles({
 
   const params = new URLSearchParams({
     q: qParts.join(' and '),
-    pageSize: '100',
+    pageSize: '200',
     orderBy: 'folder,modifiedTime desc',
     corpora: 'allDrives',
     supportsAllDrives: 'true',
     includeItemsFromAllDrives: 'true',
-    fields: 'files(id,name,mimeType,size,modifiedTime,appProperties,parents)',
+    fields: 'nextPageToken,files(id,name,mimeType,size,modifiedTime,appProperties,parents)',
   });
 
-  const resp = await driveFetch(`${DRIVE_API_BASE}/files?${params.toString()}`);
-  const data = await resp.json();
-  const files = (data.files || []).map((file) => ({
+  const allFiles = [];
+  for (let page = 0; page < 5; page++) {
+    const resp = await driveFetch(`${DRIVE_API_BASE}/files?${params.toString()}`);
+    const data = await resp.json();
+    allFiles.push(...(data.files || []));
+    if (!data.nextPageToken) break;
+    params.set('pageToken', data.nextPageToken);
+  }
+  const files = allFiles.map((file) => ({
     ...file,
     category: classifyDriveFile(file),
   }));
@@ -433,6 +459,7 @@ async function upsertDriveFile({
   mimeType = 'application/json',
   contentText = '',
   appProperties = {},
+  removeParentIds = [],
 }) {
   const cleanFolderId = extractFolderId(folderId);
   const metadata = {
@@ -440,7 +467,10 @@ async function upsertDriveFile({
     mimeType,
     appProperties,
   };
-  if (!fileId && cleanFolderId) {
+  if (!fileId) {
+    if (!cleanFolderId) {
+      throw new Error('저장 폴더가 확정되지 않아 루트 저장을 중단했습니다.');
+    }
     metadata.parents = [cleanFolderId];
   }
 
@@ -457,9 +487,16 @@ async function upsertDriveFile({
     `--${boundary}--`,
   ].join('\r\n');
 
+  let moveQuery = '';
+  if (fileId && cleanFolderId) {
+    moveQuery = `&addParents=${encodeURIComponent(cleanFolderId)}`;
+    if (removeParentIds.length) {
+      moveQuery += `&removeParents=${removeParentIds.map(encodeURIComponent).join(',')}`;
+    }
+  }
   const baseUrl = fileId
-    ? `${DRIVE_UPLOAD_BASE}/files/${encodeURIComponent(fileId)}?uploadType=multipart&supportsAllDrives=true`
-    : `${DRIVE_UPLOAD_BASE}/files?uploadType=multipart&supportsAllDrives=true`;
+    ? `${DRIVE_UPLOAD_BASE}/files/${encodeURIComponent(fileId)}?uploadType=multipart&supportsAllDrives=true&fields=id,name,modifiedTime,parents${moveQuery}`
+    : `${DRIVE_UPLOAD_BASE}/files?uploadType=multipart&supportsAllDrives=true&fields=id,name,modifiedTime,parents`;
 
   const resp = await driveFetch(baseUrl, {
     method: fileId ? 'PATCH' : 'POST',
@@ -472,111 +509,220 @@ async function upsertDriveFile({
   return resp.json();
 }
 
+/** 지정 폴더 아래 연도(YYYY) 하위폴더를 찾거나 만든다. 모호하면 중단한다. */
+async function ensureYearFolder(parentFolderId, year) {
+  const params = new URLSearchParams({
+    q: `trashed = false and mimeType = 'application/vnd.google-apps.folder' and '${parentFolderId}' in parents and name = '${year}'`,
+    corpora: 'allDrives',
+    supportsAllDrives: 'true',
+    includeItemsFromAllDrives: 'true',
+    pageSize: '10',
+    fields: 'files(id,name)',
+  });
+  const resp = await driveFetch(`${DRIVE_API_BASE}/files?${params.toString()}`);
+  const data = await resp.json();
+  const hits = data.files || [];
+  if (hits.length > 1) {
+    throw new Error(`연도 폴더(${year})가 여러 개 있어 저장을 중단했습니다. 드라이브에서 중복 폴더를 정리해 주세요.`);
+  }
+  if (hits.length === 1) return hits[0].id;
+  const createResp = await driveFetch(`${DRIVE_API_BASE}/files?supportsAllDrives=true`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      name: year,
+      mimeType: 'application/vnd.google-apps.folder',
+      parents: [parentFolderId],
+    }),
+  });
+  const created = await createResp.json();
+  if (!created.id) throw new Error('연도 폴더를 만들지 못해 저장을 중단했습니다.');
+  return created.id;
+}
+
+async function findExistingLogFile(recordId, folderIds) {
+  if (!recordId) return null;
+  const parentClause = folderIds.filter(Boolean).map((id) => `'${id}' in parents`).join(' or ');
+  const q = [
+    'trashed = false',
+    `appProperties has { key='miraejiumRecordId' and value='${escapeDriveQueryValue(recordId)}' }`,
+    parentClause ? `(${parentClause})` : '',
+  ].filter(Boolean).join(' and ');
+  const params = new URLSearchParams({
+    q,
+    corpora: 'allDrives',
+    supportsAllDrives: 'true',
+    includeItemsFromAllDrives: 'true',
+    pageSize: '5',
+    fields: 'files(id,name,modifiedTime,parents)',
+  });
+  const resp = await driveFetch(`${DRIVE_API_BASE}/files?${params.toString()}`);
+  const data = await resp.json();
+  const hits = data.files || [];
+  if (hits.length > 1) {
+    throw new Error('같은 일지의 드라이브 파일이 여러 개 있어 저장을 중단했습니다. 드라이브에서 중복 파일을 정리해 주세요.');
+  }
+  return hits[0] || null;
+}
+
+async function fetchFileModifiedTime(fileId) {
+  const resp = await driveFetch(
+    `${DRIVE_API_BASE}/files/${encodeURIComponent(fileId)}?fields=id,modifiedTime,parents&supportsAllDrives=true`
+  );
+  return resp.json();
+}
+
 /**
- * 완성된 상담일지를 지정된 시설 구글 드라이브 폴더에 Word(.doc) 파일로 저장
+ * 완성된 상담일지를 상담일지/YYYY 폴더에 Word(.doc)로 저장.
+ * - 원문은 includeRaw를 명시한 경우에만 내장 데이터에 포함
+ * - 같은 레코드 ID의 기존 파일을 찾아 중복 생성을 막고, 수정 충돌을 검사
  */
-export async function saveCounselingLogToDrive(logRecord, saveFolderId) {
+export async function saveCounselingLogToDrive(
+  logRecord,
+  saveFolderId,
+  { includeRaw = false, force = false } = {}
+) {
   const cleanFolderId = extractFolderId(saveFolderId);
   if (!cleanFolderId) {
     throw new Error(
       "저장할 대상 폴더(공유드라이브 > Google 프로그램 > 상담일지)를 찾지 못했습니다. 드라이브 공유 권한을 확인하거나 [설정 / 보안]에서 폴더 URL을 직접 입력해 주세요."
     );
   }
+  const year = /^\d{4}/.test(logRecord.date || '') ? logRecord.date.slice(0, 4) : String(new Date().getFullYear());
+  const yearFolderId = await ensureYearFolder(cleanFolderId, year);
+
+  let targetFileId = '';
+  let existingModifiedTime = '';
+  if (logRecord.driveFileId) {
+    targetFileId = logRecord.driveFileId;
+  } else {
+    const existing = await findExistingLogFile(logRecord.id, [yearFolderId, cleanFolderId]);
+    if (existing) {
+      targetFileId = existing.id;
+      existingModifiedTime = existing.modifiedTime || '';
+    }
+  }
+  let removeParentIds = [];
+  if (targetFileId) {
+    try {
+      const remote = await fetchFileModifiedTime(targetFileId);
+      existingModifiedTime = remote.modifiedTime || existingModifiedTime;
+      removeParentIds = (remote.parents || []).filter((pid) => pid !== yearFolderId);
+    } catch (err) {
+      if (err.status !== 404) throw err;
+      // 기록된 파일이 삭제된 경우: 같은 레코드 ID의 다른 파일을 찾고, 없으면 새로 만든다.
+      targetFileId = '';
+      existingModifiedTime = '';
+      const existing = await findExistingLogFile(logRecord.id, [yearFolderId, cleanFolderId]);
+      if (existing) {
+        targetFileId = existing.id;
+        existingModifiedTime = existing.modifiedTime || '';
+        removeParentIds = (existing.parents || []).filter((pid) => pid !== yearFolderId);
+      }
+    }
+  }
+  if (targetFileId && !force) {
+    const expected = logRecord.driveModifiedTime || '';
+    // 수정 시각을 모르는 기존 파일을 찾은 경우도 덮어쓰기 전에 확인한다.
+    if (!expected || (existingModifiedTime && expected !== existingModifiedTime)) {
+      const err = new Error('드라이브 파일이 다른 곳에서 먼저 수정되었습니다. 덮어쓰기 전에 확인해 주세요.');
+      err.code = 'DRIVE_CONFLICT';
+      err.remoteModifiedTime = existingModifiedTime;
+      throw err;
+    }
+  }
 
   const fileName = buildWordFileName(logRecord, { includeUniqueSuffix: true });
-  // 기존에 다른 폴더나 루트에 잘못 저장된 기록이라면 지정 폴더(cleanFolderId)에 새로 생성
-  const canUpdateSameFolder = Boolean(
-    logRecord.driveFileId && logRecord.driveFolderId === cleanFolderId
-  );
-  const targetFileId = canUpdateSameFolder ? logRecord.driveFileId : '';
-
-  const recordToEmbed = {
-    ...logRecord,
-    driveFolderId: cleanFolderId,
-  };
-  const wordHtml = `\ufeff${buildWordDocumentHtml(recordToEmbed, { includeEmbeddedRecord: true })}`;
+  const recordToEmbed = { ...logRecord, driveFolderId: yearFolderId };
+  const wordHtml = `\ufeff${buildWordDocumentHtml(recordToEmbed, { includeEmbeddedRecord: true, includeRaw })}`;
 
   const saved = await upsertDriveFile({
     fileId: targetFileId,
     name: fileName,
-    folderId: cleanFolderId,
+    folderId: yearFolderId,
     mimeType: 'application/msword',
     contentText: wordHtml,
+    removeParentIds,
     appProperties: {
       miraejiumType: 'counseling_log',
+      miraejiumRecordId: String(logRecord.id || '').slice(0, 100),
       counselingDate: logRecord.date || '',
-      counselor: (logRecord.counselor || '').slice(0, 40),
+      status: logRecord.status || 'draft',
+      revision: String(logRecord.revision || 0),
     },
   });
 
   return {
     fileId: saved.id,
-    folderId: cleanFolderId,
+    folderId: yearFolderId,
+    parentFolderId: cleanFolderId,
     fileName,
+    modifiedTime: saved.modifiedTime || '',
   };
 }
 
-/**
- * 2인 공유용 대상자 목록 파일(_miraejium_clients.json) 드라이브 동기화
- */
-export async function syncClientsWithDrive(localClients, folderId) {
-  const cleanFolderId = extractFolderId(folderId);
-  const qParts = [
-    'trashed = false',
-    `name = '${CLIENTS_SYNC_FILENAME}'`,
-  ];
-  if (cleanFolderId) {
-    qParts.push(`'${cleanFolderId}' in parents`);
-  }
-
+async function findClientsSyncFile(folderId) {
   const params = new URLSearchParams({
-    q: qParts.join(' and '),
-    pageSize: '5',
+    q: `trashed = false and name = '${CLIENTS_SYNC_FILENAME}' and '${folderId}' in parents`,
     corpora: 'allDrives',
     supportsAllDrives: 'true',
     includeItemsFromAllDrives: 'true',
-    fields: 'files(id,name)',
+    pageSize: '5',
+    fields: 'files(id,name,modifiedTime)',
   });
-
-  const listResp = await driveFetch(`${DRIVE_API_BASE}/files?${params.toString()}`);
-  const listData = await listResp.json();
-  const existing = listData.files?.[0];
-
-  let remoteClients = [];
-  if (existing) {
-    try {
-      const dlResp = await driveFetch(
-        `${DRIVE_API_BASE}/files/${encodeURIComponent(existing.id)}?alt=media&supportsAllDrives=true`
-      );
-      const parsed = await dlResp.json();
-      if (Array.isArray(parsed.clients)) {
-        remoteClients = parsed.clients;
-      }
-    } catch {
-      remoteClients = [];
-    }
+  const resp = await driveFetch(`${DRIVE_API_BASE}/files?${params.toString()}`);
+  const data = await resp.json();
+  const hits = data.files || [];
+  if (hits.length > 1) {
+    throw new Error('대상자 목록 파일이 여러 개 있어 동기화를 중단했습니다. 드라이브에서 중복 파일을 정리해 주세요.');
   }
+  return hits[0] || null;
+}
 
-  const merged = Array.from(
-    new Set([...(localClients || []), ...remoteClients].map((s) => String(s).trim()).filter(Boolean))
-  ).slice(0, 200);
+async function readClientsSyncFile(fileId) {
+  const resp = await driveFetch(
+    `${DRIVE_API_BASE}/files/${encodeURIComponent(fileId)}?alt=media&supportsAllDrives=true`
+  );
+  const parsed = await resp.json(); // 파싱 실패 시 throw -> 호출자가 덮어쓰지 않음
+  if (!parsed || !Array.isArray(parsed.clients)) {
+    throw new Error('대상자 목록 파일 형식이 올바르지 않아 동기화를 중단했습니다.');
+  }
+  return parsed.clients;
+}
+
+/** 대상자 목록 읽기 전용 조회 (로그인 시 사용, 드라이브에 쓰지 않음). */
+export async function fetchClientsFromDrive(folderId) {
+  const cleanFolderId = extractFolderId(folderId);
+  if (!cleanFolderId) throw new Error('대상자 목록 폴더가 확정되지 않았습니다.');
+  const existing = await findClientsSyncFile(cleanFolderId);
+  if (!existing) return [];
+  return readClientsSyncFile(existing.id);
+}
+
+/**
+ * 대상자 목록 동기화(쓰기). 명시적으로 목록을 저장할 때만 호출한다.
+ * 원격 파일 파싱에 실패하면 빈 목록으로 덮어쓰지 않고 중단한다.
+ */
+export async function syncClientsWithDrive(localClients, folderId) {
+  const cleanFolderId = extractFolderId(folderId);
+  if (!cleanFolderId) {
+    throw new Error('대상자 목록을 저장할 폴더가 확정되지 않아 동기화를 중단했습니다.');
+  }
+  const existing = await findClientsSyncFile(cleanFolderId);
+  const remoteClients = existing ? await readClientsSyncFile(existing.id) : [];
+
+  const merged = normalizeClientList([...remoteClients, ...(localClients || [])]);
+  if (merged.length > 200) {
+    throw new Error(`대상자 목록이 200명을 초과(${merged.length}명)해 동기화를 중단했습니다. 목록을 정리해 주세요.`);
+  }
 
   await upsertDriveFile({
     fileId: existing?.id || '',
     name: CLIENTS_SYNC_FILENAME,
     folderId: cleanFolderId,
     mimeType: 'application/json',
-    contentText: JSON.stringify(
-      {
-        updatedAt: new Date().toISOString(),
-        clients: merged,
-      },
-      null,
-      2
-    ),
-    appProperties: {
-      miraejiumType: 'clients_registry',
-    },
+    contentText: JSON.stringify({ updatedAt: new Date().toISOString(), clients: merged }, null, 2),
+    appProperties: { miraejiumType: 'clients_registry' },
   });
 
   return merged;

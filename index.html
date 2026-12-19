@@ -5,10 +5,12 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <meta
     http-equiv="Content-Security-Policy"
-    content="default-src 'self'; script-src 'self' https://accounts.google.com https://apis.google.com https://cdn.jsdelivr.net 'unsafe-inline' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline' https://cdn.jsdelivr.net; connect-src 'self' https://www.googleapis.com https://accounts.google.com https://oauth2.googleapis.com https://huggingface.co https://*.hf.co https://cdn.jsdelivr.net http://localhost:* http://127.0.0.1:*; media-src 'self' blob:; img-src 'self' data: blob:; worker-src 'self' blob: https://cdn.jsdelivr.net;"
+    content="default-src 'self'; script-src 'self' https://accounts.google.com https://cdn.jsdelivr.net 'wasm-unsafe-eval'; style-src 'self'; connect-src 'self' https://www.googleapis.com https://accounts.google.com https://huggingface.co https://*.hf.co https://cdn.jsdelivr.net http://localhost:* http://127.0.0.1:*; media-src 'self' blob:; img-src 'self' data: blob:; worker-src 'self' blob: https://cdn.jsdelivr.net; object-src 'none'; base-uri 'self'; form-action 'self';"
   />
   <title>상담일지앱 - 미래지움</title>
-  <link rel="stylesheet" href="./styles.css?v=20261219a" />
+  <meta name="description" content="미래지움 직원 전용 상담일지 작성 도구" />
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Crect width='16' height='16' fill='%232f6f4f'/%3E%3C/svg%3E" />
+  <link rel="stylesheet" href="./styles.css?v=20261219c" />
   <script src="https://accounts.google.com/gsi/client" async defer></script>
 </head>
 <body>
@@ -28,9 +30,10 @@
       <div class="login-security-box">
         <strong>보안 및 연동 상태</strong>
         <ul>
-          <li><code>@mirezium.com</code> 외 외부 이메일 계정은 로그인 단계에서 자동 차단됩니다.</li>
-          <li>상담 원문과 녹음 파일은 외부 AI 서버로 전송되지 않고 기기 내부에서만 처리됩니다.</li>
-          <li id="loginPresetStatus">기본 연동 준비 완료 · 폴더: 공유드라이브 &gt; Google 프로그램 &gt; 상담일지</li>
+          <li><code>@mirezium.com</code> 직원 계정만 로그인할 수 있습니다. 실제 차단은 Google Workspace 내부 전용 설정과 드라이브 폴더 권한으로 함께 강제됩니다.</li>
+          <li>상담 원문·녹음·전사문은 외부 AI 서버로 보내지 않습니다. AI 전사·자동정리는 기기 내부(또는 내 PC 로컬 프로그램)에서 수행되고, 완성된 일지만 시설 공유드라이브에 저장됩니다. 음성인식 모델·라이브러리 파일은 처음 한 번 외부에서 내려받지만, 그때 상담 내용은 전송되지 않습니다.</li>
+          <li id="loginPresetStatus">기본 연동 폴더(로그인 후 확인): 공유드라이브 &gt; Google 프로그램 &gt; 상담일지</li>
+          <li><strong>공용 PC에서는 사용 후 반드시 로그아웃하세요.</strong> 일정 시간 사용하지 않으면 자동으로 잠기고 작성 내용이 비워집니다.</li>
         </ul>
       </div>
 
@@ -41,13 +44,11 @@
       </button>
 
       <div class="login-footer-actions">
-        <button id="btnOpenPreLoginSettings" class="btn btn-outline btn-sm" type="button">
-          초기 연동 설정 (Client ID · 폴더)
-        </button>
         <button id="btnOpenPreLoginGuide" class="btn btn-ghost btn-sm" type="button">
-          Google 설정 안내
+          개인정보·데이터 흐름 안내
         </button>
       </div>
+      <p class="helper-text">연동 설정 변경은 로그인 후에만 할 수 있습니다. <span id="loginSupportText">접속이 안 되면 시설 관리자에게 문의하세요.</span> · <span id="appVersionLabel">버전 2026.12.19</span></p>
     </div>
   </section>
 
@@ -58,14 +59,14 @@
         <div class="brand-badge">미래지움</div>
         <div>
           <h1 class="app-title">상담일지앱</h1>
-          <p class="app-subtitle">개인정보 외부 유출 없는 로컬 처리 · 시설 구글 드라이브 연동</p>
+          <p class="app-subtitle">로컬 AI 처리 · 시설 구글 드라이브 연동</p>
         </div>
       </div>
 
       <div class="topbar-actions">
-        <div id="securityBadge" class="security-pill" title="상담 원문과 녹음 파일은 외부 AI 서버로 전송되지 않습니다.">
+        <div id="securityBadge" class="security-pill" title="AI 전사·자동정리는 기기 내부에서 수행되고, 완성 일지는 시설 공유드라이브에 저장됩니다.">
           <span class="dot"></span>
-          <span>로컬 보안 모드 (외부 전송 0건)</span>
+          <span>로컬 AI 처리 · 드라이브 저장</span>
         </div>
 
         <div id="driveStatusBox" class="drive-status">
@@ -77,6 +78,15 @@
         <button id="btnOpenGuide" class="btn btn-ghost btn-sm" type="button">연동 안내</button>
       </div>
     </header>
+
+    <div id="sharedPcNotice" class="notice-box shared-pc-notice hidden no-print" role="status">
+      <strong>보안 기본값이 바뀌었습니다.</strong>
+      <span>이 브라우저는 공용 PC 보호 모드가 꺼져 있어, 안전을 위해 켜짐으로 바꿨습니다. 개인 PC라면 설정에서 다시 끌 수 있습니다. 기존 로컬 일지는 자동 삭제되지 않았습니다.</span>
+      <span class="btn-group">
+        <button id="btnAckSharedPc" class="btn btn-outline btn-sm" type="button">확인했습니다</button>
+        <button id="btnSharedPcSettings" class="btn btn-ghost btn-sm" type="button">설정 열기</button>
+      </span>
+    </div>
 
     <!-- 메인 2단 작업 영역 -->
     <main class="workspace">
@@ -117,6 +127,10 @@
           </div>
 
           <!-- 실시간 녹음 보조 바 -->
+          <label class="checkbox-inline consent-row">
+            <input id="chkRecordingConsent" type="checkbox" />
+            <span>녹음·전사에 대한 대상자 동의를 확인했습니다. (동의 없는 녹음은 하지 마세요)</span>
+          </label>
           <div class="recorder-bar">
             <div class="recorder-info">
               <span id="recordStateBadge" class="badge-idle">대기 중</span>
@@ -184,7 +198,18 @@
               ✨ 일지 자동 완성
             </button>
           </div>
-          <p id="analyzeStatusText" class="helper-text"></p>
+          <p class="helper-text">마스킹은 전화번호·주민번호·이메일·대상자명 등 일부 패턴만 가리는 보조 기능입니다. 적용 전 건수를 확인하고, 원문 전체를 직접 확인하세요.</p>
+          <div class="btn-group">
+            <button id="btnPreviewMask" class="btn btn-outline btn-sm" type="button">마스킹 미리보기</button>
+            <button id="btnUndoMask" class="btn btn-outline btn-sm hidden" type="button">마스킹 되돌리기</button>
+          </div>
+          <p id="maskPreviewText" class="helper-text" aria-live="polite"></p>
+          <p id="analyzeStatusText" class="helper-text" aria-live="polite"></p>
+          <div id="autoGeneratedBanner" class="notice-box hidden">
+            <strong>자동정리된 내용입니다.</strong>
+            <span>원문에 없는 내용이 섞였는지 상담자가 확인한 뒤에만 최종확정·드라이브 저장을 할 수 있습니다.</span>
+            <button id="btnConfirmAuto" class="btn btn-outline btn-sm" type="button">자동정리 내용 확인함</button>
+          </div>
         </div>
 
         <!-- 3. 상담일지 기본 정보 선택 (앱 선택형) -->
@@ -196,56 +221,53 @@
 
           <div class="form-grid-2">
             <div class="form-field">
-              <label for="fieldDate">일자</label>
-              <input id="fieldDate" type="date" />
+              <label for="fieldDate">일자 <span class="required-mark" aria-hidden="true">*</span></label>
+              <input id="fieldDate" type="date" required aria-describedby="formErrorSummary" />
             </div>
 
             <div class="form-field">
-              <label for="fieldCounselor">담당자 (직접 입력)</label>
+              <label for="fieldCounselor">담당자 <span class="required-mark" aria-hidden="true">*</span> (로그인 계정 자동 입력)</label>
               <div class="input-with-preset">
-                <input id="fieldCounselor" type="text" placeholder="담당자 성명 입력" list="counselorHistoryList" />
+                <input id="fieldCounselor" type="text" placeholder="담당자 성명" list="counselorHistoryList" autocomplete="off" required />
                 <datalist id="counselorHistoryList"></datalist>
               </div>
             </div>
 
             <div class="form-field full-span">
-              <label for="fieldClientInput">대상자 (선택 또는 직접 입력)</label>
+              <label for="fieldClientInput">대상자 <span class="required-mark" aria-hidden="true">*</span> (선택 또는 직접 입력)</label>
               <div class="client-selector-row">
                 <select id="fieldClientSelect" aria-label="저장된 대상자 선택">
                   <option value="">-- 저장된 대상자 선택 --</option>
                 </select>
-                <input id="fieldClientInput" type="text" placeholder="직접 입력 또는 선택 시 자동 채움" />
+                <input id="fieldClientInput" type="text" placeholder="대상자 이름" autocomplete="off" />
+                <input id="fieldClientCode" type="text" placeholder="가명 코드/사례번호" autocomplete="off" aria-label="가명 코드 또는 사례번호" />
                 <button id="btnSaveClientPreset" class="btn btn-outline btn-sm" type="button" title="대상자 목록에 추가">목록 저장</button>
               </div>
             </div>
 
             <div class="form-field full-span">
-              <label>상담방법 (6가지 선택)</label>
+              <label>상담방법 <span class="required-mark" aria-hidden="true">*</span></label>
               <div id="methodChips" class="chip-group" role="radiogroup" aria-label="상담방법"></div>
               <input id="fieldMethodEtc" class="hidden mt-6" type="text" placeholder="기타 상담방법 상세 입력 (예: 문자, SNS 등)" />
             </div>
 
             <div class="form-field full-span">
-              <label>상담유형 (4가지 선택)</label>
+              <label>상담유형 <span class="required-mark" aria-hidden="true">*</span></label>
               <div id="typeChips" class="chip-group" role="radiogroup" aria-label="상담유형"></div>
               <input id="fieldTypeEtc" class="hidden mt-6" type="text" placeholder="기타 상담유형 상세 입력" />
             </div>
 
             <div class="form-field full-span">
-              <label>상담시간 (30분 간격 선택: 예 09:00~09:30)</label>
+              <label>상담시간 <span class="required-mark" aria-hidden="true">*</span> (5분 단위·직접 입력 가능)</label>
               <div class="time-selector-row">
-                <select id="fieldTimeStart" aria-label="시작 시간">
-                  <option value="">시작 시간</option>
-                </select>
+                <input id="fieldTimeStart" type="time" step="300" aria-label="시작 시간" />
                 <span class="tilde">~</span>
-                <select id="fieldTimeEnd" aria-label="종료 시간">
-                  <option value="">종료 시간</option>
-                </select>
+                <input id="fieldTimeEnd" type="time" step="300" aria-label="종료 시간" />
                 <select id="fieldTimeSlotPreset" aria-label="30분 단위 빠른 선택">
                   <option value="">30분 단위 빠른 선택</option>
                 </select>
               </div>
-              <input id="fieldTimeDisplay" class="mt-6" type="text" placeholder="예: 09:00~09:30 (필요 시 직접 수정 가능)" />
+              <input id="fieldTimeDisplay" class="mt-6" type="text" placeholder="예: 09:00~09:30 (직접 입력 가능)" autocomplete="off" />
             </div>
           </div>
         </div>
@@ -257,22 +279,85 @@
           </div>
 
           <div class="form-field">
-            <label for="fieldTopic">상담 주제</label>
+            <label for="fieldTemplateSelect">작성 템플릿 (선택, 비어 있는 칸에만 채움)</label>
+            <select id="fieldTemplateSelect">
+              <option value="">템플릿 선택 안 함</option>
+              <option value="general">일반 상담</option>
+              <option value="crisis">위기·안전 확인</option>
+              <option value="family">가족 상담</option>
+              <option value="independence">자립 준비</option>
+            </select>
+          </div>
+
+          <div class="form-field">
+            <label for="fieldTopic">상담 주제 <span class="required-mark" aria-hidden="true">*</span></label>
             <input id="fieldTopic" type="text" placeholder="예: 일상생활 적응 및 정서적 어려움 호소" />
           </div>
 
           <div class="form-field">
-            <label for="fieldContent">상담 내용</label>
+            <label for="fieldContent">상담 내용 <span class="required-mark" aria-hidden="true">*</span></label>
             <textarea id="fieldContent" rows="8" placeholder="자동 완성된 상담 내용을 확인하고 필요 시 수정하세요."></textarea>
           </div>
 
           <div class="form-field">
-            <label for="fieldResult">상담 결과 (상담자 의견 및 개입)</label>
-            <textarea id="fieldResult" rows="5" placeholder="상담자 소견, 개입 내용, 향후 계획을 입력하세요."></textarea>
+            <label for="fieldResult">상담 결과 (상담자 의견)</label>
+            <textarea id="fieldResult" rows="4" placeholder="상담자 소견을 입력하세요."></textarea>
           </div>
 
           <div class="form-field">
-            <label for="fieldNotes">비고</label>
+            <label for="fieldIntervention">개입 <span class="required-mark" aria-hidden="true">*</span> (최종확정 시 필수)</label>
+            <div id="interventionChips" class="chip-group" aria-label="개입 빠른 선택"></div>
+            <textarea id="fieldIntervention" rows="3" placeholder="실제로 한 개입을 입력하세요. 해당 없으면 '해당 없음'"></textarea>
+          </div>
+
+          <div class="form-field">
+            <label for="fieldResponse">대상자 반응 <span class="required-mark" aria-hidden="true">*</span> (최종확정 시 필수)</label>
+            <div id="responseChips" class="chip-group" aria-label="대상자 반응 빠른 선택"></div>
+            <textarea id="fieldResponse" rows="3" placeholder="대상자 반응을 입력하세요. 해당 없으면 '해당 없음'"></textarea>
+          </div>
+
+          <div class="form-field">
+            <label for="fieldEvaluation">평가 <span class="required-mark" aria-hidden="true">*</span> (최종확정 시 필수)</label>
+            <textarea id="fieldEvaluation" rows="3" placeholder="상담자 평가를 입력하세요. 해당 없으면 '해당 없음'"></textarea>
+          </div>
+
+          <div class="form-field">
+            <label for="fieldPlan">향후 계획 <span class="required-mark" aria-hidden="true">*</span> (최종확정 시 필수)</label>
+            <div id="planChips" class="chip-group" aria-label="향후 계획 빠른 선택"></div>
+            <textarea id="fieldPlan" rows="3" placeholder="향후 계획을 입력하세요. 해당 없으면 '해당 없음'"></textarea>
+          </div>
+
+          <div class="form-grid-2">
+            <div class="form-field">
+              <label for="fieldRisk">위험/안전 (선택)</label>
+              <select id="fieldRisk">
+                <option value="">선택 안 함</option>
+                <option value="해당 없음">해당 없음</option>
+                <option value="낮음">낮음</option>
+                <option value="보통">보통</option>
+                <option value="높음 — 즉시 조치/연계 필요">높음 — 즉시 조치/연계 필요</option>
+              </select>
+            </div>
+            <div class="form-field">
+              <label for="fieldNextAppointment">다음 약속 (선택)</label>
+              <input id="fieldNextAppointment" type="text" placeholder="예: 다음 주 화요일 14:00" autocomplete="off" />
+            </div>
+            <div class="form-field">
+              <label for="fieldApprover">승인자 (선택)</label>
+              <input id="fieldApprover" type="text" placeholder="승인자 성명" autocomplete="off" />
+            </div>
+            <div class="form-field">
+              <label for="fieldStatus">일지 상태</label>
+              <select id="fieldStatus">
+                <option value="draft">임시저장</option>
+                <option value="reviewed">검토 완료</option>
+                <option value="final">최종확정</option>
+              </select>
+            </div>
+          </div>
+
+          <div class="form-field">
+            <label for="fieldNotes">비고 (선택)</label>
             <textarea id="fieldNotes" rows="3" placeholder="특이사항, 차기 일정 등"></textarea>
           </div>
         </div>
@@ -280,6 +365,7 @@
 
       <!-- 우측: 미래지움 상담일지 실시간 미리보기 & 저장/출력 -->
       <section class="preview-panel" aria-label="상담일지 양식 미리보기">
+        <div id="formErrorSummary" class="error-summary hidden" role="alert" tabindex="-1"></div>
         <div class="preview-toolbar no-print">
           <div class="preview-title-wrap">
             <strong>양식 미리보기 (미래지움)</strong>
@@ -290,6 +376,14 @@
             <button id="btnSaveToDrive" class="btn btn-primary btn-sm" type="button">드라이브에 일지 저장</button>
             <button id="btnDownloadWord" class="btn btn-outline btn-sm" type="button">Word(.doc) 저장</button>
             <button id="btnPrintPdf" class="btn btn-dark btn-sm" type="button">인쇄 / PDF 저장</button>
+          </div>
+          <div class="btn-group wrap-group">
+            <button id="btnMarkReviewed" class="btn btn-outline btn-sm" type="button">검토 완료로 표시</button>
+            <button id="btnMarkFinal" class="btn btn-outline btn-sm" type="button">최종확정</button>
+            <label class="checkbox-inline" title="기본값은 원문 제외입니다. 보관 근거와 기간을 확인한 경우에만 선택하세요.">
+              <input id="chkIncludeRaw" type="checkbox" />
+              <span>저장 파일에 원문·전사문 포함 (기본 제외)</span>
+            </label>
           </div>
         </div>
 
@@ -305,10 +399,10 @@
 
               <table class="sheet-table sheet-meta-table">
                 <colgroup>
-                  <col style="width: 17%;" />
-                  <col style="width: 33%;" />
-                  <col style="width: 17%;" />
-                  <col style="width: 33%;" />
+                  <col class="col-label" />
+                  <col class="col-half" />
+                  <col class="col-label" />
+                  <col class="col-half" />
                 </colgroup>
                 <tbody>
                   <tr>
@@ -338,8 +432,8 @@
 
               <table class="sheet-table sheet-body-table">
                 <colgroup>
-                  <col style="width: 17%;" />
-                  <col style="width: 83%;" />
+                  <col class="col-label" />
+                  <col class="col-body" />
                 </colgroup>
                 <tbody>
                   <tr class="row-topic">
@@ -357,10 +451,18 @@
                     </th>
                     <td id="viewResult" class="cell-multiline cell-top"></td>
                   </tr>
+                  <tr><th>개입</th><td id="viewIntervention" class="cell-multiline cell-top"></td></tr>
+                  <tr><th>대상자 반응</th><td id="viewResponse" class="cell-multiline cell-top"></td></tr>
+                  <tr><th>평가</th><td id="viewEvaluation" class="cell-multiline cell-top"></td></tr>
+                  <tr><th>향후 계획</th><td id="viewPlan" class="cell-multiline cell-top"></td></tr>
+                  <tr><th>위험/안전</th><td id="viewRisk" class="cell-multiline"></td></tr>
+                  <tr><th>다음 약속</th><td id="viewNextAppointment" class="cell-multiline"></td></tr>
                   <tr class="row-notes">
                     <th>비고</th>
                     <td id="viewNotes" class="cell-multiline cell-top"></td>
                   </tr>
+                  <tr><th>승인자</th><td id="viewApprover" class="cell-multiline"></td></tr>
+                  <tr><th>상태</th><td id="viewStatus" class="cell-multiline"></td></tr>
                 </tbody>
               </table>
             </div>
@@ -372,9 +474,9 @@
   </div>
 
   <!-- 모달 1: 시설 구글 드라이브 파일 탐색기 (녹음 / 텍스트 / 저장된 일지 불러오기) -->
-  <dialog id="driveBrowserModal" class="app-modal">
+  <dialog id="driveBrowserModal" class="app-modal" aria-labelledby="driveBrowserTitle">
     <div class="modal-header">
-      <h3>시설 구글 드라이브 자료 불러오기</h3>
+      <h3 id="driveBrowserTitle">시설 구글 드라이브 자료 불러오기</h3>
       <button class="btn-icon" data-close-modal="driveBrowserModal" type="button" aria-label="닫기">✕</button>
     </div>
     <div class="modal-body">
@@ -401,9 +503,9 @@
   </dialog>
 
   <!-- 모달 2: 저장된 일지 목록 (로컬 + 드라이브 백업) -->
-  <dialog id="savedLogsModal" class="app-modal">
+  <dialog id="savedLogsModal" class="app-modal" aria-labelledby="savedLogsTitle">
     <div class="modal-header">
-      <h3>저장된 상담일지 목록</h3>
+      <h3 id="savedLogsTitle">저장된 상담일지 목록</h3>
       <button class="btn-icon" data-close-modal="savedLogsModal" type="button" aria-label="닫기">✕</button>
     </div>
     <div class="modal-body">
@@ -422,21 +524,22 @@
   </dialog>
 
   <!-- 모달 3: 설정 및 보안 -->
-  <dialog id="settingsModal" class="app-modal">
+  <dialog id="settingsModal" class="app-modal" aria-labelledby="settingsTitle">
     <div class="modal-header">
-      <h3>구글 드라이브 · 로컬 보안 설정</h3>
+      <h3 id="settingsTitle">구글 드라이브 · 로컬 보안 설정</h3>
       <button class="btn-icon" data-close-modal="settingsModal" type="button" aria-label="닫기">✕</button>
     </div>
     <div class="modal-body form-stack">
       <div class="notice-box">
         <strong>개인정보 유출 방지 원칙</strong>
-        <p>이 앱은 별도 중계 서버나 외부 AI 클라우드로 상담 원문·녹음·대상자 정보를 전송하지 않습니다. 설정값은 현재 브라우저에만 저장됩니다.</p>
+        <p>상담 원문·녹음·전사문은 외부 AI 서버로 보내지 않습니다. AI 전사·자동정리는 기기 내부(또는 내 PC 로컬 프로그램)에서 수행되고, 완성 일지만 시설 공유드라이브에 저장됩니다. 음성인식 모델·라이브러리 파일은 처음 한 번 외부에서 내려받지만 상담 내용은 전송되지 않습니다. 설정값은 현재 브라우저에만 저장됩니다. 설정 변경은 로그인 후에만 가능하며, Client ID·폴더를 바꾸면 다시 로그인해야 합니다.</p>
+        <p>Drive 권한은 기존 공유폴더의 녹음·일지를 탐색·열람하기 위해 전체 범위(auth/drive)를 요청합니다. 앱이 만든 파일만 다루는 최소 권한으로는 기존 폴더 탐색이 되지 않으므로, Workspace 내부 전용 OAuth 앱과 폴더 권한 최소화가 전제입니다.</p>
       </div>
 
       <div class="form-field">
         <label for="settingClientId">Google OAuth Client ID (시설 프로젝트)</label>
-        <input id="settingClientId" type="text" placeholder="예: 1234567890-xxxx.apps.googleusercontent.com" />
-        <small class="helper-text">Google Cloud Console에서 발급한 무료 웹 애플리케이션 Client ID를 입력하세요.</small>
+        <input id="settingClientId" type="text" placeholder="예: 1234567890-xxxx.apps.googleusercontent.com" autocomplete="off" spellcheck="false" />
+        <small class="helper-text">시설에서 발급한 Client ID입니다. 보통 수정할 필요가 없습니다.</small>
       </div>
 
       <div class="form-field">
@@ -460,15 +563,17 @@
 
       <div class="form-field">
         <label for="settingLocalWhisperUrl">내 PC 로컬 Whisper 서버 주소 (선택 사항, localhost 전용)</label>
-        <input id="settingLocalWhisperUrl" type="text" placeholder="http://127.0.0.1:8000/transcribe" />
+        <input id="settingLocalWhisperUrl" type="text" placeholder="http://127.0.0.1:8000/transcribe" autocomplete="off" spellcheck="false" />
+        <small class="helper-text">localhost 또는 127.0.0.1 주소만 저장할 수 있습니다. 외부 AI 서버 주소는 차단됩니다.</small>
       </div>
 
       <div class="form-field">
         <label for="settingOllamaUrl">내 PC 로컬 Ollama 주소 &amp; 모델명 (선택 사항, localhost 전용)</label>
         <div class="form-grid-2">
           <input id="settingOllamaUrl" type="text" placeholder="http://127.0.0.1:11434" />
-          <input id="settingOllamaModel" type="text" placeholder="예: qwen2.5:7b 또는 gemma3:4b" />
+          <input id="settingOllamaModel" type="text" placeholder="예: qwen2.5:7b 또는 gemma3:4b" autocomplete="off" spellcheck="false" />
         </div>
+        <small class="helper-text">localhost 또는 127.0.0.1 주소만 저장할 수 있습니다. 외부 AI 서버 주소는 차단됩니다.</small>
       </div>
 
       <hr class="divider" />
@@ -476,7 +581,7 @@
       <div class="security-controls">
         <label class="checkbox-inline">
           <input id="settingSharedPcMode" type="checkbox" />
-          <span>공용 PC 보호 모드 (창 닫기 시 임시 작성 데이터 자동 비우기 권장 알림)</span>
+          <span>공용 PC 보호 모드 (로컬 영구 저장 안 함 · 10분 유휴 시 자동 잠금/초기화 · 로그아웃 시 작성 내용 삭제)</span>
         </label>
         <button id="btnWipeLocalData" class="btn btn-danger btn-sm" type="button">이 브라우저의 로컬 상담 데이터 전체 삭제</button>
       </div>
@@ -488,9 +593,9 @@
   </dialog>
 
   <!-- 모달 4: 연동 안내 -->
-  <dialog id="guideModal" class="app-modal">
+  <dialog id="guideModal" class="app-modal" aria-labelledby="guideTitle">
     <div class="modal-header">
-      <h3>시설 구글 드라이브 연동 &amp; 무료 사용 안내</h3>
+      <h3 id="guideTitle">개인정보·데이터 흐름 및 연동 안내</h3>
       <button class="btn-icon" data-close-modal="guideModal" type="button" aria-label="닫기">✕</button>
     </div>
     <div class="modal-body guide-content">
@@ -507,8 +612,18 @@
         </li>
         <li><strong>사용자 인증 정보 &gt; OAuth 클라이언트 ID 만들기 &gt; 웹 애플리케이션</strong> 선택</li>
         <li><strong>승인된 자바스크립트 원본</strong>에 현재 웹앱 주소(예: <code>https://아이디.github.io</code> 또는 <code>http://localhost:8080</code>) 등록</li>
-        <li>생성된 Client ID를 앱의 <strong>[초기 연동 설정]</strong> 또는 상단 <strong>[설정 / 보안]</strong>에 붙여넣기</li>
+        <li>생성된 Client ID를 로그인 후 상단 <strong>[설정 / 보안]</strong>에 붙여넣기</li>
       </ol>
+
+      <h4>개인정보·데이터 흐름 안내</h4>
+      <ul>
+        <li><strong>수집·처리</strong>: 직원 이메일, 상담일지 내용. 녹음·전사·자동정리는 기기 내부 또는 내 PC 로컬 프로그램(localhost)에서 처리합니다.</li>
+        <li><strong>외부 통신</strong>: Google 로그인·드라이브 저장, 음성인식 모델·라이브러리 파일 다운로드(최초 1회, 상담 내용은 전송되지 않음), 앱 페이지 제공(GitHub Pages). 분석·추적 도구는 사용하지 않습니다.</li>
+        <li><strong>저장</strong>: 완성 일지는 공유드라이브 &gt; Google 프로그램 &gt; 상담일지 &gt; 연도 폴더에 Word 파일로 저장됩니다. 원문·전사문은 기본적으로 저장 파일에서 제외되며, 명시적으로 선택한 경우에만 포함됩니다. 파일명에는 실명 대신 가명 코드(없으면 가린 이름)를 씁니다.</li>
+        <li><strong>녹음 동의</strong>: 녹음·전사 전에 대상자 동의를 확인하세요. <span id="facilityPolicyText">보관 기간과 파기 절차는 시설 규정을 따릅니다. 자세한 내용은 시설 관리자에게 문의하세요.</span> <a id="privacyPolicyLink" class="hidden" href="#" target="_blank" rel="noopener noreferrer">개인정보처리방침</a></li>
+        <li><strong>AI 학습</strong>: 상담 원문·녹음·전사문을 외부 AI 서버로 보내지 않으므로, 이 앱을 통한 AI 학습 사용은 없습니다. 로컬 프로그램(Ollama·Whisper)을 쓸 때도 내 PC 안에서만 처리됩니다.</li>
+        <li><strong>공용 PC</strong>: 사용 후 로그아웃하세요. 유휴 시간이 지나면 자동으로 잠기고 작성 내용이 비워집니다.</li>
+      </ul>
 
       <h4>2. 녹음·텍스트 파일 불러오기 및 일지 완성 흐름</h4>
       <ol>
@@ -516,13 +631,14 @@
         <li><strong>[시설 구글 드라이브에서 불러오기]</strong>로 미리 저장된 녹음 파일 또는 텍스트 파일 선택</li>
         <li>녹음 파일인 경우 <strong>[음성 → 텍스트 변환]</strong> 실행 (외부 전송 없이 브라우저 내부에서 변환)</li>
         <li><strong>[일지 자동 완성]</strong> 클릭 후 기본 정보(일자·담당자·대상자·상담방법·상담유형·상담시간) 확인</li>
-        <li><strong>[드라이브에 일지 저장]</strong> 및 <strong>[인쇄 / PDF 저장]</strong>으로 완료</li>
+        <li>내용을 확인하고 <strong>[최종확정]</strong>한 뒤 <strong>[드라이브에 일지 저장]</strong> 및 <strong>[인쇄 / PDF 저장]</strong>으로 완료</li>
       </ol>
     </div>
   </dialog>
 
   <div id="toastContainer" class="toast-container no-print" aria-live="polite"></div>
 
-  <script type="module" src="./js/app.js?v=20261219a"></script>
+  <noscript><p class="noscript-msg">이 앱은 JavaScript가 필요합니다. 브라우저에서 JavaScript를 허용해 주세요.</p></noscript>
+  <script type="module" src="./js/app.js?v=20261219c"></script>
 </body>
 </html>

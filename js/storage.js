@@ -1,4 +1,5 @@
-import { DEFAULT_SETTINGS } from './config.js?v=20261219a';
+import { DEFAULT_SETTINGS } from './config.js?v=20261219c';
+import { normalizeClientList, normalizeRecord, sanitizeRecordForSave } from './record.js?v=20261219c';
 
 const DB_NAME = 'miraejium_counseling_db';
 const DB_VERSION = 1;
@@ -27,22 +28,50 @@ function openDatabase() {
   });
 }
 
+/**
+ * 저장된 설정 마이그레이션.
+ * 구버전 기본값(sharedPcMode: false)으로 저장된 브라우저는, 사용자가 일부러
+ * 끈 것인지 구분할 수 없어 보안 기본값을 켜짐으로 상향하고 1회 안내를 남긴다.
+ * 안내를 확인하거나 설정에서 다시 끄면 그 선택이 유지된다.
+ */
+export function migrateSettings(parsed) {
+  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+    return { settings: { ...DEFAULT_SETTINGS }, changed: false };
+  }
+  const rawPath = String(parsed.defaultFolderPath || '').trim();
+  const normalizedPath =
+    !rawPath || rawPath === '구글프로그램/상담일지' || rawPath === '구글프로그램 > 상담일지'
+      ? DEFAULT_SETTINGS.defaultFolderPath
+      : rawPath;
+  const settings = {
+    ...DEFAULT_SETTINGS,
+    ...parsed,
+    googleClientId: String(parsed.googleClientId || '').trim() || DEFAULT_SETTINGS.googleClientId,
+    defaultFolderPath: normalizedPath,
+  };
+  let changed = false;
+  if (Number(parsed.settingsVersion || 0) < 2) {
+    settings.settingsVersion = 2;
+    changed = true;
+    if (parsed.sharedPcMode === false) {
+      settings.sharedPcMode = true;
+      settings.sharedPcModeNoticePending = true;
+    }
+  }
+  return { settings, changed };
+}
+
 export function loadSettings() {
   try {
     const raw = localStorage.getItem(SETTINGS_KEY);
     if (!raw) return { ...DEFAULT_SETTINGS };
-    const parsed = JSON.parse(raw);
-    const rawPath = (parsed.defaultFolderPath || '').trim();
-    const normalizedPath =
-      !rawPath || rawPath === '구글프로그램/상담일지' || rawPath === '구글프로그램 > 상담일지'
-        ? DEFAULT_SETTINGS.defaultFolderPath
-        : rawPath;
-    return {
-      ...DEFAULT_SETTINGS,
-      ...parsed,
-      googleClientId: parsed.googleClientId?.trim() || DEFAULT_SETTINGS.googleClientId,
-      defaultFolderPath: normalizedPath,
-    };
+    const { settings, changed } = migrateSettings(JSON.parse(raw));
+    if (changed) {
+      try {
+        localStorage.setItem(SETTINGS_KEY, JSON.stringify(settings));
+      } catch {}
+    }
+    return settings;
   } catch {
     return { ...DEFAULT_SETTINGS };
   }
@@ -52,38 +81,89 @@ export function saveSettings(settings) {
   localStorage.setItem(SETTINGS_KEY, JSON.stringify(settings));
 }
 
+let memoryClients = null;
+let memoryCounselors = null;
+const isSharedPcMode = () => loadSettings().sharedPcMode === true;
+
+/** 로그아웃·잠금 시 메모리에만 둔 목록도 비운다(다음 로그인 사용자에게 넘어가지 않게). */
+export function clearMemoryLists() {
+  memoryClients = null;
+  memoryCounselors = null;
+}
+
+/**
+ * 공용 PC 모드 전환을 저장소에도 즉시 반영한다.
+ * 켜면 목록을 메모리로 옮기고 브라우저 저장소의 평문 목록을 지우며,
+ * 끄면 현재 목록을 브라우저 저장소에 남긴다. 기존 로컬 일지(IndexedDB)는
+ * 임의로 지우지 않으므로, 필요하면 설정의 전체 삭제로 지워야 한다.
+ */
+export function applySharedPcMode(shared) {
+  if (shared) {
+    loadClients();
+    loadCounselorHistory();
+    localStorage.removeItem(CLIENTS_KEY);
+    localStorage.removeItem(COUNSELORS_KEY);
+  } else {
+    if (memoryClients) localStorage.setItem(CLIENTS_KEY, JSON.stringify(memoryClients));
+    if (memoryCounselors) localStorage.setItem(COUNSELORS_KEY, JSON.stringify(memoryCounselors));
+  }
+}
+
 export function loadClients() {
+  if (memoryClients) return memoryClients;
   try {
     const raw = localStorage.getItem(CLIENTS_KEY);
     const list = raw ? JSON.parse(raw) : [];
-    return Array.isArray(list) ? list : [];
+    const normalized = normalizeClientList(list);
+    if (isSharedPcMode()) {
+      // 공용 PC: 메모리에만 두고 브라우저 저장소의 평문 목록은 지운다.
+      memoryClients = normalized;
+      localStorage.removeItem(CLIENTS_KEY);
+    }
+    return normalized;
   } catch {
     return [];
   }
 }
 
-export function saveClientPreset(name) {
-  const trimmed = (name || '').trim();
-  if (!trimmed) return loadClients();
-  const list = loadClients().filter((item) => item !== trimmed);
-  list.unshift(trimmed);
-  const next = list.slice(0, 200);
-  localStorage.setItem(CLIENTS_KEY, JSON.stringify(next));
+export function saveClients(list) {
+  const next = normalizeClientList(list).slice(0, 200);
+  if (isSharedPcMode()) {
+    memoryClients = next;
+    localStorage.removeItem(CLIENTS_KEY);
+  } else {
+    localStorage.setItem(CLIENTS_KEY, JSON.stringify(next));
+  }
   return next;
 }
 
-export function mergeClients(names) {
-  const set = new Set([...(names || []), ...loadClients()].map((s) => String(s).trim()).filter(Boolean));
-  const next = Array.from(set).slice(0, 200);
-  localStorage.setItem(CLIENTS_KEY, JSON.stringify(next));
-  return next;
+/** 대상자 프리셋 저장. entry는 {name, code} 또는 구 형식 문자열. */
+export function saveClientPreset(entry) {
+  const [normalized] = normalizeClientList([entry]);
+  if (!normalized) return loadClients();
+  const rest = loadClients().filter(
+    (item) =>
+      !(normalized.code && item.code === normalized.code) &&
+      !(normalized.name && item.name === normalized.name)
+  );
+  return saveClients([normalized, ...rest]);
+}
+
+export function mergeClients(entries) {
+  return saveClients([...(entries || []), ...loadClients()]);
 }
 
 export function loadCounselorHistory() {
+  if (memoryCounselors) return memoryCounselors;
   try {
     const raw = localStorage.getItem(COUNSELORS_KEY);
     const list = raw ? JSON.parse(raw) : [];
-    return Array.isArray(list) ? list : [];
+    const normalized = Array.isArray(list) ? list : [];
+    if (isSharedPcMode()) {
+      memoryCounselors = normalized;
+      localStorage.removeItem(COUNSELORS_KEY);
+    }
+    return normalized;
   } catch {
     return [];
   }
@@ -95,7 +175,12 @@ export function saveCounselorHistory(name) {
   const list = loadCounselorHistory().filter((item) => item !== trimmed);
   list.unshift(trimmed);
   const next = list.slice(0, 20);
-  localStorage.setItem(COUNSELORS_KEY, JSON.stringify(next));
+  if (isSharedPcMode()) {
+    memoryCounselors = next;
+    localStorage.removeItem(COUNSELORS_KEY);
+  } else {
+    localStorage.setItem(COUNSELORS_KEY, JSON.stringify(next));
+  }
   return next;
 }
 
@@ -105,7 +190,7 @@ export async function saveLogRecord(record) {
     const tx = db.transaction(STORE_LOGS, 'readwrite');
     const store = tx.objectStore(STORE_LOGS);
     const item = {
-      ...record,
+      ...sanitizeRecordForSave(record, { includeRaw: record.includeRawInSave === true }),
       updatedAt: new Date().toISOString(),
     };
     store.put(item);
@@ -141,8 +226,11 @@ export async function deleteLogRecord(id) {
 }
 
 export async function wipeAllLocalSensitiveData() {
+  memoryClients = null;
+  memoryCounselors = null;
   localStorage.removeItem(CLIENTS_KEY);
   localStorage.removeItem(COUNSELORS_KEY);
+  clearDraft();
   const db = await openDatabase();
   await new Promise((resolve, reject) => {
     const tx = db.transaction([STORE_LOGS, STORE_META], 'readwrite');
@@ -219,6 +307,9 @@ export async function decryptBackupPayload(encryptedObj, password) {
   if (!encryptedObj || encryptedObj.format !== 'miraejium-encrypted-backup-v1') {
     throw new Error('지원하지 않는 백업 파일 형식입니다.');
   }
+  if (!encryptedObj.salt || !encryptedObj.iv || !encryptedObj.ciphertext) {
+    throw new Error('백업 파일에 암호화 정보가 부족합니다.');
+  }
   const salt = fromBase64(encryptedObj.salt);
   const iv = fromBase64(encryptedObj.iv);
   const ciphertext = fromBase64(encryptedObj.ciphertext);
@@ -229,4 +320,84 @@ export async function decryptBackupPayload(encryptedObj, password) {
     ciphertext
   );
   return JSON.parse(new TextDecoder().decode(plainBuffer));
+}
+
+// =====================================================
+// 자동 임시저장 (sessionStorage: 탭 종료 시 사라짐, 만료 시각 포함)
+// =====================================================
+const DRAFT_KEY = 'miraejium_draft_v1';
+
+export function saveDraft(record, { ttlMs = 2 * 60 * 60 * 1000, ownerEmail = '' } = {}) {
+  try {
+    sessionStorage.setItem(
+      DRAFT_KEY,
+      JSON.stringify({
+        savedAt: Date.now(),
+        expiresAt: Date.now() + ttlMs,
+        ownerEmail: String(ownerEmail || '').trim().toLowerCase(),
+        record,
+      })
+    );
+  } catch {
+    // 저장 공간 부족 등은 임시저장만 건너뛴다.
+  }
+}
+
+export function loadDraft() {
+  try {
+    const raw = sessionStorage.getItem(DRAFT_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw);
+    if (!parsed || typeof parsed !== 'object' || !parsed.record) return null;
+    if (parsed.expiresAt && Date.now() > parsed.expiresAt) {
+      clearDraft();
+      return null;
+    }
+    return {
+      savedAt: parsed.savedAt || 0,
+      ownerEmail: String(parsed.ownerEmail || '').trim().toLowerCase(),
+      record: normalizeRecord(parsed.record),
+    };
+  } catch {
+    return null;
+  }
+}
+
+/** 임시저장은 작성한 직원 계정으로 다시 로그인했을 때만 복원한다. */
+export function draftBelongsTo(draft, email) {
+  const loginEmail = String(email || '').trim().toLowerCase();
+  if (!draft || !loginEmail) return false;
+  const owner =
+    draft.ownerEmail ||
+    String(draft.record?.counselorEmail || draft.record?.createdByEmail || '').trim().toLowerCase();
+  return Boolean(owner) && owner === loginEmail;
+}
+
+export function clearDraft() {
+  try {
+    sessionStorage.removeItem(DRAFT_KEY);
+  } catch {}
+}
+
+/** 복호화된 백업 구조 검증. 통과하면 정규화된 payload를 반환한다. */
+export function validateBackupPayload(payload) {
+  if (!payload || typeof payload !== 'object' || Array.isArray(payload)) {
+    throw new Error('백업 파일 구조가 올바르지 않습니다.');
+  }
+  if (!Array.isArray(payload.logs)) {
+    throw new Error('백업 파일에 상담일지 목록(logs)이 없습니다.');
+  }
+  const logs = payload.logs.map((log, idx) => {
+    if (!log || typeof log !== 'object' || !log.id) {
+      throw new Error(`백업 파일 ${idx + 1}번째 일지에 id가 없어 복원을 중단합니다.`);
+    }
+    return normalizeRecord(log);
+  });
+  return {
+    logs,
+    clients: normalizeClientList(payload.clients || []),
+    counselors: Array.isArray(payload.counselors)
+      ? payload.counselors.map((c) => String(c).trim()).filter(Boolean).slice(0, 20)
+      : [],
+  };
 }

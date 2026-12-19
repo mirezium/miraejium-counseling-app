@@ -4,11 +4,30 @@ import {
   COUNSELING_METHODS,
   COUNSELING_TYPES,
   AUDIO_EXTENSIONS,
-  buildHalfHourPoints,
   buildHalfHourSlots,
   getTodayIsoDate,
   formatKoreanDate,
-} from './config.js?v=20261219a';
+  INTERVENTION_TEMPLATES,
+  RESPONSE_TEMPLATES,
+  PLAN_TEMPLATES,
+  IDLE_LOCK_MS_SHARED,
+  IDLE_LOCK_MS_NORMAL,
+  APP_VERSION,
+  APP_LAST_UPDATED,
+  FACILITY_POLICY,
+  assertLocalServiceUrl,
+} from './config.js?v=20261219c';
+import {
+  createEmptyRecord,
+  sanitizeRecordForSave,
+  normalizeRecord,
+  validateRecord,
+  stampRevision,
+  maskClientName,
+  STATUS_LABELS,
+  AUTO_GENERATED_KEYS,
+  applyRecordEdit,
+} from './record.js?v=20261219c';
 import {
   loadSettings,
   saveSettings,
@@ -23,7 +42,15 @@ import {
   wipeAllLocalSensitiveData,
   encryptBackupPayload,
   decryptBackupPayload,
-} from './storage.js?v=20261219a';
+  saveClients,
+  saveDraft,
+  loadDraft,
+  clearDraft,
+  validateBackupPayload,
+  clearMemoryLists,
+  applySharedPcMode,
+  draftBelongsTo,
+} from './storage.js?v=20261219c';
 import {
   extractFolderId,
   isDriveAuthenticated,
@@ -34,47 +61,28 @@ import {
   downloadDriveFile,
   saveCounselingLogToDrive,
   syncClientsWithDrive,
-} from './googleDrive.js?v=20261219a';
+  fetchClientsFromDrive,
+} from './googleDrive.js?v=20261219c';
 import {
   transcribeWithBrowserWhisper,
   transcribeWithLocalServer,
-} from './audioTranscriber.js?v=20261219a';
+} from './audioTranscriber.js?v=20261219c';
 import {
   maskSensitiveInfo,
+  countMaskingChanges,
   analyzeLocallyBuiltIn,
   analyzeWithLocalOllama,
-} from './journalAnalyzer.js?v=20261219a';
-import { downloadWordDocument } from './printTemplate.js?v=20261219a';
+} from './journalAnalyzer.js?v=20261219c';
+import { downloadWordDocument } from './printTemplate.js?v=20261219c';
 
 const el = (id) => document.getElementById(id);
-
-function createEmptyRecord() {
-  return {
-    id: crypto.randomUUID ? crypto.randomUUID() : `log_${Date.now()}`,
-    driveFileId: '',
-    driveFolderId: '',
-    date: getTodayIsoDate(),
-    counselor: '',
-    client: '',
-    method: '내방',
-    methodEtc: '',
-    type: '개별',
-    typeEtc: '',
-    time: '09:00~09:30',
-    topic: '',
-    content: '',
-    result: '',
-    notes: '',
-    rawSourceText: '',
-    sourceFileName: '',
-  };
-}
 
 const state = {
   settings: loadSettings(),
   record: createEmptyRecord(),
-  clients: loadClients(),
-  counselors: loadCounselorHistory(),
+  // 로그인 전에는 대상자·상담자 목록을 불러오거나 화면에 올리지 않는다.
+  clients: [],
+  counselors: [],
   currentAudioBlob: null,
   currentAudioName: '',
   mediaRecorder: null,
@@ -87,6 +95,13 @@ const state = {
   resolvedDefaultFolder: null,
   driveNavStack: [],
   isDirty: false,
+  idleTimerId: null,
+  draftTimerId: null,
+  searchTimerId: null,
+  maskUndoText: null,
+  lastFocusedEl: null,
+  sessionEpoch: 0,
+  mediaStream: null,
 };
 
 function showToast(message, type = 'info') {
@@ -95,11 +110,114 @@ function showToast(message, type = 'info') {
   div.className = `toast ${type === 'error' ? 'error' : type === 'success' ? 'success' : ''}`;
   div.textContent = message;
   container.appendChild(div);
-  setTimeout(() => div.remove(), 3800);
+  setTimeout(() => div.remove(), type === 'error' ? 8000 : 4500);
 }
 
 function setSaveState(text) {
-  el('saveStateLabel').textContent = text;
+  el('saveStateLabel').textContent = `${text} · ${STATUS_LABELS[state.record.status] || ''}`;
+}
+
+function showFormErrors(errors) {
+  const box = el('formErrorSummary');
+  document.querySelectorAll('[aria-invalid="true"]').forEach((node) => {
+    node.removeAttribute('aria-invalid');
+  });
+  if (!errors.length) {
+    box.classList.add('hidden');
+    box.textContent = '';
+    return true;
+  }
+  box.innerHTML = '';
+  const title = document.createElement('strong');
+  title.textContent = '저장 전에 확인해 주세요';
+  const list = document.createElement('ul');
+  errors.forEach((err) => {
+    const li = document.createElement('li');
+    li.textContent = err.message;
+    list.appendChild(li);
+    if (err.fieldId) el(err.fieldId)?.setAttribute('aria-invalid', 'true');
+  });
+  box.append(title, list);
+  box.classList.remove('hidden');
+  box.focus();
+  const first = errors.find((e) => e.fieldId && el(e.fieldId));
+  if (first) {
+    el(first.fieldId).scrollIntoView({ block: 'center', behavior: 'smooth' });
+  }
+  return false;
+}
+
+function validateOrShow(level) {
+  return showFormErrors(validateRecord(state.record, { level }));
+}
+
+function scheduleDraftSave() {
+  if (!isDriveAuthenticated()) return;
+  clearTimeout(state.draftTimerId);
+  state.draftTimerId = setTimeout(() => {
+    if (!isDriveAuthenticated()) return;
+    saveDraft(state.record, {
+      ttlMs: state.settings.sharedPcMode ? 2 * 60 * 60 * 1000 : 12 * 60 * 60 * 1000,
+      ownerEmail: state.driveEmail,
+    });
+  }, 800);
+}
+
+function clearSensitiveState() {
+  // 진행 중이던 비동기 작업(녹음 종료·전사·자동정리·불러오기)이
+  // 잠금 뒤에 화면을 다시 채우지 못하게 세대를 올린다.
+  state.sessionEpoch += 1;
+  clearTimeout(state.draftTimerId);
+  clearTimeout(state.searchTimerId);
+  document.querySelectorAll('dialog.app-modal[open]').forEach((dialog) => dialog.close());
+  el('toastContainer').innerHTML = '';
+  clearLoadedAudio();
+  stopMicRecording();
+  state.record = createEmptyRecord();
+  state.clients = [];
+  state.counselors = [];
+  clearMemoryLists();
+  state.driveFilesCache = [];
+  state.driveNavStack = [];
+  state.maskUndoText = null;
+  state.isDirty = false;
+  clearDraft();
+  el('fieldClientSelect').innerHTML = '<option value="">-- 저장된 대상자 선택 --</option>';
+  el('counselorHistoryList').innerHTML = '';
+  el('driveFileList').innerHTML = '';
+  el('localLogList').innerHTML = '';
+  el('driveSearchInput').value = '';
+  el('chkRecordingConsent').checked = false;
+  el('chkIncludeRaw').checked = false;
+  el('btnUndoMask').classList.add('hidden');
+  el('maskPreviewText').textContent = '';
+  el('analyzeStatusText').textContent = '';
+  el('fieldTemplateSelect').value = '';
+  el('recordStateBadge').className = 'badge-idle';
+  el('recordStateBadge').textContent = '대기 중';
+  el('recordTimer').textContent = '00:00';
+  el('sharedPcNotice').classList.add('hidden');
+  showFormErrors([]);
+  syncFormFromRecord();
+}
+
+function lockApp(reason = '') {
+  clearDriveAuth();
+  state.driveEmail = '';
+  state.resolvedDefaultFolder = null;
+  clearTimeout(state.idleTimerId);
+  clearSensitiveState();
+  updateDriveAuthUi();
+  showLoginGate(reason);
+}
+
+function resetIdleTimer() {
+  clearTimeout(state.idleTimerId);
+  if (!isDriveAuthenticated()) return;
+  const ms = state.settings.sharedPcMode ? IDLE_LOCK_MS_SHARED : IDLE_LOCK_MS_NORMAL;
+  state.idleTimerId = setTimeout(() => {
+    lockApp('일정 시간 사용하지 않아 자동으로 잠겼습니다. 작성 중이던 내용은 비워졌습니다. 다시 로그인해 주세요.');
+  }, ms);
 }
 
 // =====================================================
@@ -120,37 +238,45 @@ function renderChips(containerId, options, selectedValue, onSelect) {
 }
 
 function populateTimeSelectors() {
-  const points = buildHalfHourPoints(8, 22);
-  const slots = buildHalfHourSlots(8, 22);
-
-  const startSel = el('fieldTimeStart');
-  const endSel = el('fieldTimeEnd');
+  const slots = buildHalfHourSlots(0, 23);
   const presetSel = el('fieldTimeSlotPreset');
-
-  startSel.innerHTML = '<option value="">시작 시간</option>';
-  endSel.innerHTML = '<option value="">종료 시간</option>';
   presetSel.innerHTML = '<option value="">30분 단위 빠른 선택</option>';
+  slots.forEach((slot) => presetSel.appendChild(new Option(slot, slot)));
+}
 
-  points.forEach((pt) => {
-    startSel.appendChild(new Option(pt, pt));
-    endSel.appendChild(new Option(pt, pt));
-  });
-
-  slots.forEach((slot) => {
-    presetSel.appendChild(new Option(slot, slot));
+function renderTemplateChips(containerId, templates, fieldId, recordKey) {
+  const container = el(containerId);
+  container.innerHTML = '';
+  templates.forEach((tpl) => {
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'chip-btn chip-btn-sm';
+    btn.textContent = tpl;
+    btn.addEventListener('click', () => {
+      const current = state.record[recordKey] || '';
+      state.record[recordKey] = current.trim() ? `${current.trim()}\n- ${tpl}` : tpl;
+      el(fieldId).value = state.record[recordKey];
+      renderSheetPreview();
+      markDirty({ autoField: true });
+    });
+    container.appendChild(btn);
   });
 }
 
 function renderClientSelect() {
   const sel = el('fieldClientSelect');
-  const current = sel.value;
+  const currentCode = state.record.clientCode;
+  const currentName = state.record.client;
   sel.innerHTML = '<option value="">-- 저장된 대상자 선택 --</option>';
-  state.clients.forEach((name) => {
-    sel.appendChild(new Option(name, name));
+  state.clients.forEach((entry, idx) => {
+    const label = entry.code ? `${entry.code} · ${entry.name || '(이름 없음)'}` : entry.name;
+    sel.appendChild(new Option(label, String(idx)));
   });
-  if (state.clients.includes(current)) {
-    sel.value = current;
-  }
+  const idx = state.clients.findIndex(
+    (entry) =>
+      (currentCode && entry.code === currentCode) || (currentName && entry.name === currentName)
+  );
+  sel.value = idx >= 0 ? String(idx) : '';
 }
 
 function renderCounselorHistory() {
@@ -188,7 +314,20 @@ function renderSheetPreview() {
   el('viewTopic').textContent = r.topic || '';
   el('viewContent').textContent = r.content || '';
   el('viewResult').textContent = r.result || '';
+  el('viewIntervention').textContent = r.intervention || '';
+  el('viewResponse').textContent = r.response || '';
+  el('viewEvaluation').textContent = r.evaluation || '';
+  el('viewPlan').textContent = r.plan || '';
+  el('viewRisk').textContent = r.risk || '';
+  el('viewNextAppointment').textContent = r.nextAppointment || '';
   el('viewNotes').textContent = r.notes || '';
+  el('viewApprover').textContent = r.approver || '';
+  el('viewStatus').textContent = STATUS_LABELS[r.status] || '';
+  el('viewClient').textContent = r.client
+    ? r.clientCode
+      ? `${r.client} (가명 코드: ${r.clientCode})`
+      : r.client
+    : r.clientCode || '';
 }
 
 function syncFormFromRecord() {
@@ -196,7 +335,8 @@ function syncFormFromRecord() {
   el('fieldDate').value = r.date || getTodayIsoDate();
   el('fieldCounselor').value = r.counselor || '';
   el('fieldClientInput').value = r.client || '';
-  el('fieldClientSelect').value = state.clients.includes(r.client) ? r.client : '';
+  el('fieldClientCode').value = r.clientCode || '';
+  renderClientSelect();
 
   renderChips('methodChips', COUNSELING_METHODS, r.method, (val) => {
     state.record.method = val;
@@ -217,11 +357,13 @@ function syncFormFromRecord() {
   el('fieldTypeEtc').classList.toggle('hidden', r.type !== '기타 상담');
 
   el('fieldTimeDisplay').value = r.time || '';
-  const timeParts = /^(\d{2}:\d{2})\s*~\s*(\d{2}:\d{2})$/.exec((r.time || '').trim());
+  const timeParts = /^([01]?\d|2[0-3]):([0-5]\d)\s*~\s*([01]?\d|2[0-3]):([0-5]\d)$/.exec((r.time || '').trim());
   if (timeParts) {
-    el('fieldTimeStart').value = timeParts[1];
-    el('fieldTimeEnd').value = timeParts[2];
-    const slotMatch = `${timeParts[1]}~${timeParts[2]}`;
+    const startTime = `${timeParts[1].padStart(2, '0')}:${timeParts[2]}`;
+    const endTime = `${timeParts[3].padStart(2, '0')}:${timeParts[4]}`;
+    el('fieldTimeStart').value = startTime;
+    el('fieldTimeEnd').value = endTime;
+    const slotMatch = `${startTime}~${endTime}`;
     el('fieldTimeSlotPreset').value = Array.from(el('fieldTimeSlotPreset').options).some(
       (o) => o.value === slotMatch
     )
@@ -232,6 +374,16 @@ function syncFormFromRecord() {
   el('fieldTopic').value = r.topic || '';
   el('fieldContent').value = r.content || '';
   el('fieldResult').value = r.result || '';
+  el('fieldIntervention').value = r.intervention || '';
+  el('fieldResponse').value = r.response || '';
+  el('fieldEvaluation').value = r.evaluation || '';
+  el('fieldPlan').value = r.plan || '';
+  el('fieldRisk').value = r.risk || '';
+  el('fieldNextAppointment').value = r.nextAppointment || '';
+  el('fieldApprover').value = r.approver || '';
+  el('fieldStatus').value = r.status || 'draft';
+  el('chkIncludeRaw').checked = r.includeRawInSave === true;
+  el('autoGeneratedBanner').classList.toggle('hidden', !(r.autoGenerated && !r.autoConfirmed));
   el('fieldNotes').value = r.notes || '';
   el('rawTranscriptInput').value = r.rawSourceText || '';
   el('loadedSourceName').textContent = r.sourceFileName || '불러온 파일 없음';
@@ -239,9 +391,34 @@ function syncFormFromRecord() {
   renderSheetPreview();
 }
 
-function markDirty() {
+function markDirty({ material = true, autoField = false } = {}) {
+  if (material) {
+    applyRecordEdit(state.record, { autoField });
+    el('fieldStatus').value = state.record.status;
+    el('autoGeneratedBanner').classList.toggle(
+      'hidden',
+      !(state.record.autoGenerated && !state.record.autoConfirmed)
+    );
+  }
   state.isDirty = true;
   setSaveState('수정됨 (저장 필요)');
+  scheduleDraftSave();
+  resetIdleTimer();
+}
+
+/** 불러온 레코드를 현재 작성 상태로 채택한다. 동의 체크와 마스킹 상태는 초기화한다. */
+function adoptLoadedRecord(record, saveStateText, { dirty = false } = {}) {
+  clearLoadedAudio();
+  state.record = normalizeRecord(record);
+  state.isDirty = dirty;
+  state.maskUndoText = null;
+  el('btnUndoMask').classList.add('hidden');
+  el('maskPreviewText').textContent = '';
+  el('analyzeStatusText').textContent = '';
+  el('chkRecordingConsent').checked = false;
+  el('fieldTemplateSelect').value = '';
+  syncFormFromRecord();
+  setSaveState(saveStateText);
 }
 
 // =====================================================
@@ -263,6 +440,7 @@ function setLoadedAudio(blob, fileName) {
 
   el('audioFileLabel').textContent = `녹음 파일: ${fileName}`;
   el('audioPlayerBox').classList.remove('hidden');
+  markDirty({ autoField: true });
 }
 
 function clearLoadedAudio() {
@@ -280,6 +458,13 @@ function clearLoadedAudio() {
 
 async function handleLocalSourceFile(file) {
   if (!file) return;
+  const epoch = state.sessionEpoch;
+  if (
+    (state.currentAudioBlob || state.record.rawSourceText.trim()) &&
+    !window.confirm('이미 불러온 파일/원문이 있습니다. 새 파일로 바꿀까요?')
+  ) {
+    return;
+  }
   const lower = file.name.toLowerCase();
   const isAudio =
     file.type.startsWith('audio/') ||
@@ -292,22 +477,34 @@ async function handleLocalSourceFile(file) {
   }
 
   const text = await file.text();
+  if (epoch !== state.sessionEpoch) return;
   clearLoadedAudio();
   state.record.sourceFileName = file.name;
   state.record.rawSourceText = text;
   el('loadedSourceName').textContent = file.name;
   el('rawTranscriptInput').value = text;
-  markDirty();
+  markDirty({ autoField: true });
   showToast('텍스트 파일을 불러왔습니다. [일지 자동 완성]을 눌러 주세요.', 'success');
 }
 
 async function startMicRecording() {
+  if (!el('chkRecordingConsent').checked) {
+    showToast('녹음 전에 대상자 동의 확인에 체크해 주세요.', 'error');
+    el('chkRecordingConsent').focus();
+    return;
+  }
   if (!navigator.mediaDevices?.getUserMedia || typeof MediaRecorder === 'undefined') {
     showToast('이 브라우저는 마이크 녹음을 지원하지 않습니다.', 'error');
     return;
   }
+  const epoch = state.sessionEpoch;
   try {
     const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+    if (epoch !== state.sessionEpoch || !isDriveAuthenticated()) {
+      stream.getTracks().forEach((t) => t.stop());
+      return;
+    }
+    state.mediaStream = stream;
     state.recordedChunks = [];
     const recorder = new MediaRecorder(stream);
     state.mediaRecorder = recorder;
@@ -320,6 +517,9 @@ async function startMicRecording() {
 
     recorder.onstop = () => {
       stream.getTracks().forEach((t) => t.stop());
+      if (state.mediaStream === stream) state.mediaStream = null;
+      // 로그아웃·잠금 뒤에 종료된 녹음은 화면에 되살리지 않는다.
+      if (epoch !== state.sessionEpoch) return;
       const mimeType = recorder.mimeType || 'audio/webm';
       const blob = new Blob(state.recordedChunks, { type: mimeType });
       const stamp = new Date().toTimeString().slice(0, 5).replace(':', '');
@@ -356,11 +556,16 @@ function stopMicRecording() {
   if (state.mediaRecorder && state.mediaRecorder.state !== 'inactive') {
     state.mediaRecorder.stop();
   }
+  if (state.mediaStream) {
+    state.mediaStream.getTracks().forEach((t) => t.stop());
+    state.mediaStream = null;
+  }
   el('btnStartRecord').disabled = false;
   el('btnStopRecord').disabled = true;
 }
 
 async function runAudioTranscription() {
+  const epoch = state.sessionEpoch;
   if (!state.currentAudioBlob) {
     showToast('먼저 녹음 파일을 불러오거나 녹음해 주세요.', 'error');
     return;
@@ -393,14 +598,23 @@ async function runAudioTranscription() {
       transcript = await transcribeWithBrowserWhisper(state.currentAudioBlob, updateProgress);
     }
 
+    if (epoch !== state.sessionEpoch) return;
     if (!transcript) {
+      progressWrap.classList.add('hidden');
       showToast('음성에서 인식된 한국어 텍스트가 없습니다. 녹음 음량을 확인해 주세요.', 'error');
+      return;
+    }
+    if (
+      state.record.rawSourceText.trim() &&
+      state.record.rawSourceText.trim() !== transcript &&
+      !window.confirm('기존 원문을 변환 결과로 덮어쓸까요?')
+    ) {
       return;
     }
 
     state.record.rawSourceText = transcript;
     el('rawTranscriptInput').value = transcript;
-    markDirty();
+    markDirty({ autoField: true });
     showToast('음성 → 텍스트 변환이 완료되었습니다. 이제 [일지 자동 완성]을 눌러 주세요.', 'success');
   } catch (err) {
     showToast(`음성 변환 실패: ${err.message}`, 'error');
@@ -413,16 +627,27 @@ async function runAudioTranscription() {
 // 상담일지 자동 완성
 // =====================================================
 async function runAutoFillJournal() {
+  const epoch = state.sessionEpoch;
   const rawInput = el('rawTranscriptInput').value;
   if (!rawInput.trim()) {
     showToast('먼저 녹음을 변환하거나 정리된 상담 텍스트를 불러와 주세요.', 'error');
     return;
   }
+  const hasExisting = ['topic', 'content', 'result', 'intervention', 'response', 'evaluation', 'plan']
+    .some((key) => String(state.record[key] || '').trim());
+  if (hasExisting && !window.confirm('이미 작성된 일지 항목을 자동정리 결과로 덮어쓸까요?')) {
+    return;
+  }
 
   const shouldMask = el('chkMaskPii').checked;
-  const preparedText = shouldMask ? maskSensitiveInfo(rawInput) : rawInput;
+  const maskOptions = { clientName: state.record.client };
+  const preparedText = shouldMask ? maskSensitiveInfo(rawInput, maskOptions) : rawInput;
   if (shouldMask && preparedText !== rawInput) {
+    state.maskUndoText = rawInput;
+    el('btnUndoMask').classList.remove('hidden');
     el('rawTranscriptInput').value = preparedText;
+    el('maskPreviewText').textContent =
+      `마스킹 ${countMaskingChanges(rawInput, maskOptions)}건을 적용했습니다. 되돌리기로 원문을 복원할 수 있습니다.`;
   }
   state.record.rawSourceText = preparedText;
 
@@ -449,10 +674,27 @@ async function runAutoFillJournal() {
           )
         : analyzeLocallyBuiltIn(preparedText, contextMeta);
 
-    state.record.topic = result.topic;
-    state.record.content = result.content;
-    state.record.result = result.result;
-    state.record.notes = result.notes;
+    if (epoch !== state.sessionEpoch) return;
+    if (!result.content && !result.topic) {
+      throw new Error('자동정리 결과가 비어 있습니다. 원문을 확인하거나 직접 작성해 주세요.');
+    }
+    for (const key of ['topic', 'content', 'result', 'notes', 'intervention', 'response', 'evaluation', 'plan', 'nextAppointment']) {
+      if (result[key]) state.record[key] = result[key];
+    }
+    if (result.risk) {
+      state.record.risk = result.risk.includes('높')
+        ? '높음 — 즉시 조치/연계 필요'
+        : result.risk.includes('보통')
+          ? '보통'
+          : result.risk.includes('낮')
+            ? '낮음'
+            : result.risk.includes('없')
+              ? '해당 없음'
+              : result.risk;
+    }
+    state.record.autoGenerated = true;
+    state.record.autoConfirmed = false;
+    if (state.record.status === 'final') state.record.status = 'reviewed';
 
     if (result.suggestedMeta?.timeRange && !el('fieldTimeDisplay').value.trim()) {
       state.record.time = result.suggestedMeta.timeRange;
@@ -460,8 +702,9 @@ async function runAutoFillJournal() {
 
     syncFormFromRecord();
     markDirty();
-    statusEl.textContent = '일지 자동 완성이 완료되었습니다. 우측 양식과 항목을 확인 후 필요 시 수정하세요.';
-    showToast('상담일지가 자동으로 완성되었습니다.', 'success');
+    statusEl.textContent =
+      '자동정리가 끝났습니다. 원문에 없는 내용이 섞였는지 확인하고 [자동정리 내용 확인함]을 눌러 주세요.';
+    showToast('상담일지가 자동정리되었습니다. 내용을 확인해 주세요.', 'success');
   } catch (err) {
     statusEl.textContent = '';
     showToast(`자동 완성 오류: ${err.message}`, 'error');
@@ -510,13 +753,9 @@ async function handleStaffLogin({ fromGate = false } = {}) {
 
   try {
     if (!state.settings.googleClientId) {
-      const msg = '먼저 [초기 연동 설정]에서 Google OAuth Client ID를 입력해 주세요.';
-      if (fromGate) {
-        showLoginGate(msg);
-      } else {
-        showToast(msg, 'error');
-      }
-      openSettingsModal();
+      const msg = '연동 설정이 없습니다. 시설 관리자에게 문의해 주세요.';
+      if (fromGate) showLoginGate(msg);
+      else showToast(msg, 'error');
       return false;
     }
 
@@ -525,8 +764,38 @@ async function handleStaffLogin({ fromGate = false } = {}) {
       allowedDomain: ALLOWED_EMAIL_DOMAIN,
     });
     state.driveEmail = res.email;
+    state.clients = loadClients();
+    state.counselors = loadCounselorHistory();
+    if (!state.record.counselor.trim()) {
+      state.record.counselor = res.name || res.email.split('@')[0];
+    }
+    state.record.counselorEmail = res.email;
+    if (!state.record.createdByEmail) state.record.createdByEmail = res.email;
     updateDriveAuthUi();
     showAppShell();
+    renderClientSelect();
+    renderCounselorHistory();
+    syncFormFromRecord();
+    resetIdleTimer();
+
+    if (state.settings.sharedPcModeNoticePending) {
+      el('sharedPcNotice').classList.remove('hidden');
+    }
+    const draft = loadDraft();
+    if (draft && !draftBelongsTo(draft, res.email)) {
+      // 다른 직원 계정의 임시저장은 복원하지 않고 지운다.
+      clearDraft();
+    } else if (
+      draft &&
+      draft.record.id !== state.record.id &&
+      (draft.record.content || draft.record.rawSourceText || draft.record.topic)
+    ) {
+      if (window.confirm('이전에 작성 중이던 임시저장이 있습니다. 불러올까요?')) {
+        adoptLoadedRecord(draft.record, '임시저장 불러옴', { dirty: true });
+      } else {
+        clearDraft();
+      }
+    }
 
     // 기본 폴더 경로(공유드라이브 > Google 프로그램 > 상담일지) 자동 탐색
     await ensureDefaultFolderResolved();
@@ -542,11 +811,12 @@ async function handleStaffLogin({ fromGate = false } = {}) {
     const syncFolder = getActiveSaveFolderId();
     if (syncFolder) {
       try {
-        const merged = await syncClientsWithDrive(state.clients, syncFolder);
-        state.clients = mergeClients(merged);
+        // 로그인 시에는 읽기만 한다. 드라이브 쓰기는 목록을 명시적으로 저장할 때만.
+        const remote = await fetchClientsFromDrive(syncFolder);
+        state.clients = mergeClients(remote);
         renderClientSelect();
-      } catch {
-        // 동기화 실패는 치명적이지 않으므로 무시
+      } catch (err) {
+        showToast(`대상자 목록을 불러오지 못했습니다: ${err.message}`, 'error');
       }
     }
     return true;
@@ -619,6 +889,7 @@ function getCategoryLabel(cat) {
 }
 
 async function refreshDriveFilesList() {
+  const epoch = state.sessionEpoch;
   const listEl = el('driveFileList');
   listEl.innerHTML = '<p class="empty-state">구글 드라이브 폴더를 조회하는 중...</p>';
 
@@ -637,7 +908,7 @@ async function refreshDriveFilesList() {
   } else {
     el('driveFolderBadge').textContent = cleanId
       ? `지정 폴더 (${cleanId.slice(0, 8)}...)`
-      : '접근 가능한 전체 드라이브';
+      : '폴더 미확정 — 조회 중단';
     el('btnDriveParentFolder').classList.add('hidden');
   }
 
@@ -648,6 +919,7 @@ async function refreshDriveFilesList() {
       queryText: el('driveSearchInput').value,
       includeFolders: true,
     });
+    if (epoch !== state.sessionEpoch) return;
     state.driveFilesCache = files;
 
     if (files.length === 0) {
@@ -693,41 +965,54 @@ async function refreshDriveFilesList() {
       listEl.appendChild(item);
     });
   } catch (err) {
-    listEl.innerHTML = `<p class="empty-state">조회 오류: ${err.message}</p>`;
+    listEl.innerHTML = '';
+    const errP = document.createElement('p');
+    errP.className = 'empty-state';
+    errP.textContent = `조회 오류: ${err.message}`;
+    listEl.appendChild(errP);
   }
 }
 
 async function loadSelectedDriveFile(file, buttonEl) {
+  const epoch = state.sessionEpoch;
   const originalText = buttonEl.textContent;
   buttonEl.disabled = true;
   buttonEl.textContent = '다운로드 중...';
 
   try {
     const downloaded = await downloadDriveFile(file);
+    if (epoch !== state.sessionEpoch) return;
     el('driveBrowserModal').close();
 
     if (downloaded.kind === 'audio') {
       setLoadedAudio(downloaded.blob, downloaded.fileName);
-      showToast(`드라이브에서 녹음 파일(${downloaded.fileName})을 불러왔습니다. [음성 → 텍스트 변환]을 눌러 주세요.`, 'success');
+      showToast('드라이브에서 녹음 파일을 불러왔습니다. [음성 → 텍스트 변환]을 눌러 주세요.', 'success');
     } else if (downloaded.kind === 'log') {
-      clearLoadedAudio();
-      state.record = {
-        ...createEmptyRecord(),
-        ...downloaded.json,
-        driveFileId: file.id,
-        driveFolderId: file.parents?.[0] || downloaded.json?.driveFolderId || '',
-      };
-      syncFormFromRecord();
-      setSaveState('드라이브 일지 불러옴');
-      showToast(`저장된 상담일지(${downloaded.fileName})를 불러왔습니다.`, 'success');
+      if (state.isDirty && !window.confirm('작성 중인 내용을 불러온 일지로 바꿀까요?')) return;
+      adoptLoadedRecord(
+        {
+          ...downloaded.json,
+          driveFileId: file.id,
+          driveFolderId: file.parents?.[0] || downloaded.json?.driveFolderId || '',
+          driveModifiedTime: file.modifiedTime || downloaded.json?.driveModifiedTime || '',
+        },
+        '드라이브 일지 불러옴'
+      );
+      showToast('저장된 상담일지를 불러왔습니다.', 'success');
     } else {
+      if (
+        state.record.rawSourceText.trim() &&
+        !window.confirm('기존 원문을 불러온 텍스트로 덮어쓸까요?')
+      ) {
+        return;
+      }
       clearLoadedAudio();
       state.record.sourceFileName = downloaded.fileName;
       state.record.rawSourceText = downloaded.text;
       el('loadedSourceName').textContent = downloaded.fileName;
       el('rawTranscriptInput').value = downloaded.text;
-      markDirty();
-      showToast(`드라이브에서 텍스트 파일(${downloaded.fileName})을 불러왔습니다. [일지 자동 완성]을 눌러 주세요.`, 'success');
+      markDirty({ autoField: true });
+      showToast('드라이브에서 텍스트 파일을 불러왔습니다. [일지 자동 완성]을 눌러 주세요.', 'success');
     }
   } catch (err) {
     showToast(`파일 불러오기 실패: ${err.message}`, 'error');
@@ -737,26 +1022,51 @@ async function loadSelectedDriveFile(file, buttonEl) {
   }
 }
 
-async function handleSaveLocal() {
+async function persistLocalCopy() {
   if (state.record.counselor.trim()) {
     state.counselors = saveCounselorHistory(state.record.counselor);
     renderCounselorHistory();
   }
-  if (state.record.client.trim()) {
-    state.clients = saveClientPreset(state.record.client);
+  if (state.record.client.trim() || state.record.clientCode.trim()) {
+    state.clients = saveClientPreset({ name: state.record.client, code: state.record.clientCode });
     renderClientSelect();
   }
-  const saved = await saveLogRecord(state.record);
-  state.record = saved;
+  const recordToSave = stampRevision(
+    { ...state.record, includeRawInSave: el('chkIncludeRaw').checked },
+    { action: 'local-save', by: state.driveEmail }
+  );
+  const saved = await saveLogRecord(recordToSave);
+  state.record = { ...recordToSave, updatedAt: saved.updatedAt };
+}
+
+async function handleSaveLocal() {
+  // 로컬 임시저장은 기본 항목만 확인한다(구 레코드 재저장·인쇄가 막히지 않게).
+  if (!validateOrShow('draft')) return;
+  if (state.settings.sharedPcMode) {
+    showToast(
+      '공용 PC 보호 모드에서는 브라우저에 영구 저장하지 않습니다. 드라이브에 저장하거나, 개인 PC에서만 보호 모드를 꺼 주세요.',
+      'error'
+    );
+    scheduleDraftSave();
+    return;
+  }
+  await persistLocalCopy();
   state.isDirty = false;
+  clearDraft();
   setSaveState('로컬 저장 완료');
-  showToast('내 기기 브라우저에 일지를 저장했습니다.', 'success');
+  showToast('내 기기 브라우저에 일지를 저장했습니다. (원문은 선택한 경우에만 포함)', 'success');
 }
 
 async function handleSaveToDrive() {
   try {
     const ok = await ensureDriveAuth();
     if (!ok) return;
+    if (state.record.status !== 'final') {
+      showToast('드라이브 최종 저장은 [최종확정] 상태일 때만 할 수 있습니다. 먼저 검토·확정해 주세요.', 'error');
+      el('fieldStatus').focus();
+      return;
+    }
+    if (!validateOrShow('final')) return;
 
     await ensureDefaultFolderResolved();
     const saveFolder = getActiveSaveFolderId();
@@ -765,24 +1075,47 @@ async function handleSaveToDrive() {
         "저장할 폴더(공유드라이브 > Google 프로그램 > 상담일지)를 찾지 못했습니다. [설정 / 보안]에서 폴더 URL을 확인해 주세요."
       );
     }
+    const includeRaw = el('chkIncludeRaw').checked;
+    if (includeRaw &&
+        !window.confirm('저장 파일에 상담 원문·전사문이 포함됩니다. 보관 근거와 기간을 확인했나요?')) {
+      return;
+    }
+    // 저장에 성공한 경우에만 개정 번호·이력을 현재 레코드에 반영한다.
+    const epoch = state.sessionEpoch;
+    const recordToSave = stampRevision(
+      { ...state.record, includeRawInSave: includeRaw },
+      { action: 'drive-save', by: state.driveEmail }
+    );
 
-    await handleSaveLocal();
-    const savedDrive = await saveCounselingLogToDrive(state.record, saveFolder);
-    state.record.driveFileId = savedDrive.fileId;
-    state.record.driveFolderId = savedDrive.folderId;
-    await saveLogRecord(state.record);
-
-    if (saveFolder && state.clients.length > 0) {
-      await syncClientsWithDrive(state.clients, saveFolder).catch(() => {});
+    let savedDrive;
+    try {
+      savedDrive = await saveCounselingLogToDrive(recordToSave, saveFolder, { includeRaw });
+    } catch (err) {
+      if (err.code !== 'DRIVE_CONFLICT') throw err;
+      if (!window.confirm('드라이브 파일이 다른 곳에서 먼저 수정되었습니다. 현재 내용으로 덮어쓸까요?')) {
+        showToast('덮어쓰기를 취소했습니다. 드라이브에서 최신본을 먼저 확인해 주세요.', 'error');
+        return;
+      }
+      savedDrive = await saveCounselingLogToDrive(recordToSave, saveFolder, {
+        includeRaw,
+        force: true,
+      });
+    }
+    if (epoch !== state.sessionEpoch) return;
+    state.record = {
+      ...recordToSave,
+      driveFileId: savedDrive.fileId,
+      driveFolderId: savedDrive.folderId,
+      driveModifiedTime: savedDrive.modifiedTime || '',
+    };
+    if (!state.settings.sharedPcMode) {
+      await saveLogRecord(state.record);
     }
 
     state.isDirty = false;
-    setSaveState('드라이브 워드 저장 완료');
-    const folderLabel =
-      state.resolvedDefaultFolder && saveFolder === state.resolvedDefaultFolder.id
-        ? state.resolvedDefaultFolder.pathLabel
-        : '지정 폴더';
-    showToast(`${folderLabel}에 워드 파일(${savedDrive.fileName})로 저장되었습니다.`, 'success');
+    clearDraft();
+    setSaveState('드라이브 저장 완료');
+    showToast('연도 폴더에 워드 파일로 저장되었습니다.', 'success');
   } catch (err) {
     showToast(`드라이브 저장 실패: ${err.message}`, 'error');
   }
@@ -792,11 +1125,13 @@ async function handleSaveToDrive() {
 // 로컬 일지 목록 & 암호화 백업
 // =====================================================
 async function openSavedLogsModal() {
+  const epoch = state.sessionEpoch;
   const listEl = el('localLogList');
   listEl.innerHTML = '<p class="empty-state">목록 불러오는 중...</p>';
   el('savedLogsModal').showModal();
 
   const items = await listLogRecords();
+  if (epoch !== state.sessionEpoch) return;
   if (items.length === 0) {
     listEl.innerHTML = '<p class="empty-state">로컬에 저장된 상담일지가 아직 없습니다.</p>';
     return;
@@ -810,7 +1145,7 @@ async function openSavedLogsModal() {
     const meta = document.createElement('div');
     meta.className = 'drive-file-meta';
     const title = document.createElement('strong');
-    title.textContent = `${item.date || '날짜미상'} · ${item.client || '대상자 미입력'} (${item.method || ''}/${item.type || ''})`;
+    title.textContent = `${item.date || '날짜미상'} · ${item.clientCode || maskClientName(item.client) || '대상자 미입력'} (${item.method || ''}/${item.type || ''}) · ${STATUS_LABELS[item.status] || '임시저장'}`;
     const sub = document.createElement('small');
     sub.textContent = `담당자: ${item.counselor || '-'} · 주제: ${item.topic || '(없음)'}`;
     meta.append(title, sub);
@@ -823,10 +1158,8 @@ async function openSavedLogsModal() {
     loadBtn.className = 'btn btn-primary btn-sm';
     loadBtn.textContent = '열기';
     loadBtn.addEventListener('click', () => {
-      clearLoadedAudio();
-      state.record = { ...createEmptyRecord(), ...item };
-      syncFormFromRecord();
-      setSaveState('로컬 기록 불러옴');
+      if (state.isDirty && !window.confirm('작성 중인 내용을 불러온 일지로 바꿀까요?')) return;
+      adoptLoadedRecord(item, '로컬 기록 불러옴');
       el('savedLogsModal').close();
     });
 
@@ -835,7 +1168,9 @@ async function openSavedLogsModal() {
     delBtn.className = 'btn btn-danger btn-sm';
     delBtn.textContent = '삭제';
     delBtn.addEventListener('click', async () => {
+      if (!window.confirm('이 로컬 일지를 삭제할까요? 드라이브 파일은 삭제되지 않습니다.')) return;
       await deleteLogRecord(item.id);
+      showToast('로컬 일지를 삭제했습니다.', 'success');
       openSavedLogsModal();
     });
 
@@ -846,12 +1181,20 @@ async function openSavedLogsModal() {
 }
 
 async function handleExportEncryptedBackup() {
-  const password = window.prompt('백업 파일을 잠글 비밀번호를 입력하세요 (최소 4자):');
-  if (!password || password.length < 4) {
-    showToast('비밀번호는 4자 이상 입력해야 합니다.', 'error');
+  const password = window.prompt('백업 파일을 잠글 비밀번호를 입력하세요 (최소 12자):');
+  if (!password || password.length < 12) {
+    showToast('비밀번호는 12자 이상 입력해야 합니다.', 'error');
     return;
   }
-  const logs = await listLogRecords();
+  const confirmPassword = window.prompt('비밀번호를 한 번 더 입력하세요:');
+  if (confirmPassword !== password) {
+    showToast('비밀번호가 서로 다릅니다.', 'error');
+    return;
+  }
+  const includeRaw = el('chkIncludeRaw').checked;
+  const logs = (await listLogRecords()).map((log) =>
+    sanitizeRecordForSave(log, { includeRaw })
+  );
   const encrypted = await encryptBackupPayload(
     {
       logs,
@@ -878,15 +1221,29 @@ async function handleImportEncryptedBackup(file) {
   if (!password) return;
   try {
     const parsed = JSON.parse(await file.text());
-    const decrypted = await decryptBackupPayload(parsed, password);
-    for (const log of decrypted.logs || []) {
+    const decrypted = validateBackupPayload(await decryptBackupPayload(parsed, password));
+    const existing = await listLogRecords();
+    const existingIds = new Set(existing.map((log) => log.id));
+    const conflicts = decrypted.logs.filter((log) => existingIds.has(log.id));
+    const proceed = window.confirm(
+      `백업에서 일지 ${decrypted.logs.length}건, 대상자 ${decrypted.clients.length}명을 복원합니다.` +
+        (conflicts.length ? ` 같은 ID의 기존 일지 ${conflicts.length}건은 덮어씁니다.` : '') +
+        ' 계속할까요?'
+    );
+    if (!proceed) return;
+    for (const log of decrypted.logs) {
       await saveLogRecord(log);
     }
-    if (Array.isArray(decrypted.clients)) {
+    if (decrypted.clients.length) {
       state.clients = mergeClients(decrypted.clients);
       renderClientSelect();
     }
-    showToast(`${(decrypted.logs || []).length}건의 상담일지를 복원했습니다.`, 'success');
+    if (decrypted.counselors.length) {
+      decrypted.counselors.forEach((name) => saveCounselorHistory(name));
+      state.counselors = loadCounselorHistory();
+      renderCounselorHistory();
+    }
+    showToast(`${decrypted.logs.length}건의 상담일지를 복원했습니다.`, 'success');
     openSavedLogsModal();
   } catch (err) {
     showToast(`복원 실패 (비밀번호 또는 파일 확인): ${err.message}`, 'error');
@@ -897,6 +1254,10 @@ async function handleImportEncryptedBackup(file) {
 // 설정 모달 & 이벤트 바인딩
 // =====================================================
 function openSettingsModal() {
+  if (!isDriveAuthenticated()) {
+    showToast('연동 설정은 로그인 후에만 변경할 수 있습니다.', 'error');
+    return;
+  }
   const s = state.settings;
   el('settingClientId').value = s.googleClientId || '';
   el('settingDefaultFolderPath').value = s.defaultFolderPath || DEFAULT_SHARED_FOLDER_PATH.join('/');
@@ -910,6 +1271,18 @@ function openSettingsModal() {
 }
 
 function saveSettingsFromModal() {
+  if (!isDriveAuthenticated()) {
+    showToast('연동 설정은 로그인 후에만 변경할 수 있습니다.', 'error');
+    return;
+  }
+  const previous = state.settings;
+  try {
+    assertLocalServiceUrl(el('settingLocalWhisperUrl').value.trim() || 'http://127.0.0.1:8000/transcribe', '로컬 Whisper 서버');
+    assertLocalServiceUrl(el('settingOllamaUrl').value.trim() || 'http://127.0.0.1:11434', 'Ollama');
+  } catch (err) {
+    showToast(err.message, 'error');
+    return;
+  }
   state.settings = {
     googleClientId: el('settingClientId').value.trim(),
     defaultFolderPath:
@@ -920,51 +1293,59 @@ function saveSettingsFromModal() {
     ollamaUrl: el('settingOllamaUrl').value.trim() || 'http://127.0.0.1:11434',
     ollamaModel: el('settingOllamaModel').value.trim() || 'qwen2.5:7b',
     sharedPcMode: el('settingSharedPcMode').checked,
+    settingsVersion: 2,
+    sharedPcModeNoticePending: false,
   };
   state.resolvedDefaultFolder = null;
   saveSettings(state.settings);
+  applySharedPcMode(state.settings.sharedPcMode);
+  el('sharedPcNotice').classList.add('hidden');
   el('settingsModal').close();
-  showToast('설정이 저장되었습니다.', 'success');
+  const connectionChanged =
+    previous.googleClientId !== state.settings.googleClientId ||
+    previous.defaultFolderPath !== state.settings.defaultFolderPath ||
+    previous.sourceFolderId !== state.settings.sourceFolderId ||
+    previous.saveFolderId !== state.settings.saveFolderId;
+  if (connectionChanged) {
+    lockApp('연동 설정이 바뀌어 다시 로그인해야 합니다.');
+    return;
+  }
+  resetIdleTimer();
+  showToast(
+    state.settings.sharedPcMode && !previous.sharedPcMode
+      ? '설정이 저장되었습니다. 기존 로컬 일지는 자동 삭제되지 않으니 필요하면 전체 삭제를 실행하세요.'
+      : '설정이 저장되었습니다.',
+    'success'
+  );
 }
 
 function bindTimeInputs() {
-  const startSel = el('fieldTimeStart');
-  const endSel = el('fieldTimeEnd');
+  const startInput = el('fieldTimeStart');
+  const endInput = el('fieldTimeEnd');
   const presetSel = el('fieldTimeSlotPreset');
   const displayInput = el('fieldTimeDisplay');
 
   const updateFromPair = () => {
-    if (startSel.value && endSel.value) {
-      const range = `${startSel.value}~${endSel.value}`;
+    if (startInput.value && endInput.value) {
+      const range = `${startInput.value}~${endInput.value}`;
       state.record.time = range;
       displayInput.value = range;
       renderSheetPreview();
       markDirty();
     }
   };
-
-  startSel.addEventListener('change', () => {
-    const startIdx = startSel.selectedIndex;
-    if (startIdx > 0 && (endSel.selectedIndex <= startIdx)) {
-      const nextIdx = Math.min(endSel.options.length - 1, startIdx + 1);
-      endSel.selectedIndex = nextIdx;
-    }
-    updateFromPair();
-  });
-
-  endSel.addEventListener('change', updateFromPair);
-
+  startInput.addEventListener('change', updateFromPair);
+  endInput.addEventListener('change', updateFromPair);
   presetSel.addEventListener('change', () => {
     if (!presetSel.value) return;
     const [s, e] = presetSel.value.split('~');
-    startSel.value = s;
-    endSel.value = e;
+    startInput.value = s;
+    endInput.value = e;
     state.record.time = presetSel.value;
     displayInput.value = presetSel.value;
     renderSheetPreview();
     markDirty();
   });
-
   displayInput.addEventListener('input', () => {
     state.record.time = displayInput.value;
     renderSheetPreview();
@@ -972,53 +1353,67 @@ function bindTimeInputs() {
   });
 }
 
+const TEMPLATES = {
+  general: { topic: '', plan: '- 다음 상담에서 경과 확인' },
+  crisis: { risk: '보통', plan: '- 안전 계획과 위기 시 연락 방법 재확인\n- 필요 시 관련 기관 연계 검토' },
+  family: { topic: '가족 관계 및 소통', plan: '- 가족·보호자 연락 필요성 검토' },
+  independence: { topic: '자립 준비 및 일상생활', plan: '- 일상생활 과제 점검\n- 지역 자원 연계 검토' },
+};
+
 function bindEvents() {
-  // 모달 닫기 공통
   document.querySelectorAll('[data-close-modal]').forEach((btn) => {
-    btn.addEventListener('click', () => {
-      el(btn.dataset.closeModal)?.close();
+    btn.addEventListener('click', () => el(btn.dataset.closeModal)?.close());
+  });
+  document.querySelectorAll('dialog.app-modal').forEach((dialog) => {
+    dialog.addEventListener('click', (e) => {
+      if (e.target === dialog) dialog.close();
     });
   });
 
-  el('btnOpenPreLoginSettings').addEventListener('click', openSettingsModal);
   el('btnOpenPreLoginGuide').addEventListener('click', () => el('guideModal').showModal());
   el('btnStaffLogin').addEventListener('click', () => handleStaffLogin({ fromGate: true }));
-
   el('btnOpenSettings').addEventListener('click', openSettingsModal);
   el('btnSaveSettings').addEventListener('click', saveSettingsFromModal);
   el('btnOpenGuide').addEventListener('click', () => el('guideModal').showModal());
+  el('btnAckSharedPc').addEventListener('click', () => {
+    state.settings.sharedPcModeNoticePending = false;
+    saveSettings(state.settings);
+    el('sharedPcNotice').classList.add('hidden');
+  });
+  el('btnSharedPcSettings').addEventListener('click', openSettingsModal);
 
   el('btnWipeLocalData').addEventListener('click', async () => {
-    if (!window.confirm('이 브라우저에 저장된 상담일지와 대상자 목록을 모두 영구 삭제할까요? (구글 드라이브 파일은 유지됩니다)')) {
+    if (!isDriveAuthenticated()) {
+      showToast('로컬 데이터 삭제는 로그인 후에만 할 수 있습니다.', 'error');
       return;
     }
+    const logs = await listLogRecords();
+    const ok = window.confirm(
+      `이 브라우저의 로컬 상담일지 ${logs.length}건과 대상자·상담자 목록, 임시저장을 모두 영구 삭제할까요?\n구글 드라이브 파일과 연동 설정은 유지됩니다.`
+    );
+    if (!ok) return;
+    if (!window.confirm('정말 삭제할까요? 이 작업은 되돌릴 수 없습니다.')) return;
     await wipeAllLocalSensitiveData();
-    state.clients = [];
-    state.counselors = [];
-    state.record = createEmptyRecord();
-    renderClientSelect();
-    renderCounselorHistory();
-    syncFormFromRecord();
+    clearSensitiveState();
+    state.record.counselorEmail = state.driveEmail;
+    state.record.createdByEmail = state.driveEmail;
+    el('settingsModal').close();
     setSaveState('로컬 데이터 삭제됨');
     showToast('브라우저의 로컬 상담 데이터를 모두 삭제했습니다.', 'success');
   });
 
-  // 구글 드라이브 연결 / 로그아웃
   el('btnDriveAuth').addEventListener('click', async () => {
     if (isDriveAuthenticated()) {
-      clearDriveAuth();
-      state.driveEmail = '';
-      state.resolvedDefaultFolder = null;
-      state.driveNavStack = [];
-      updateDriveAuthUi();
-      showLoginGate();
-      showToast('로그아웃되어 화면이 잠겼습니다.');
+      if (state.isDirty && !window.confirm('저장하지 않은 작성 내용이 있습니다. 로그아웃하면 내용이 비워집니다. 계속할까요?')) {
+        return;
+      }
+      lockApp();
+      showToast('로그아웃되어 화면이 잠겼고 작성 내용이 비워졌습니다.');
       return;
     }
     await handleStaffLogin({ fromGate: false });
   });
 
-  // 시설 드라이브 불러오기 모달
   el('btnPickDriveSource').addEventListener('click', async () => {
     try {
       const ok = await ensureDriveAuth();
@@ -1030,17 +1425,17 @@ function bindEvents() {
       showToast(`드라이브 연결 오류: ${err.message}`, 'error');
     }
   });
-
   el('btnDriveParentFolder').addEventListener('click', () => {
     if (state.driveNavStack.length > 0) {
       state.driveNavStack.pop();
       refreshDriveFilesList();
     }
   });
-
   el('btnRefreshDriveFiles').addEventListener('click', refreshDriveFilesList);
-  el('driveSearchInput').addEventListener('input', refreshDriveFilesList);
-
+  el('driveSearchInput').addEventListener('input', () => {
+    clearTimeout(state.searchTimerId);
+    state.searchTimerId = setTimeout(refreshDriveFilesList, 400);
+  });
   document.querySelectorAll('[data-drive-filter]').forEach((tab) => {
     tab.addEventListener('click', () => {
       document.querySelectorAll('[data-drive-filter]').forEach((t) => t.classList.remove('active'));
@@ -1051,79 +1446,120 @@ function bindEvents() {
     });
   });
 
-  // PC 파일 & 녹음
   el('localSourceInput').addEventListener('change', async (e) => {
     const file = e.target.files?.[0];
     if (file) await handleLocalSourceFile(file);
     e.target.value = '';
   });
-
   el('btnStartRecord').addEventListener('click', startMicRecording);
   el('btnStopRecord').addEventListener('click', stopMicRecording);
   el('btnTranscribeAudio').addEventListener('click', runAudioTranscription);
   el('btnAutoFillJournal').addEventListener('click', runAutoFillJournal);
+  el('btnPreviewMask').addEventListener('click', () => {
+    const raw = el('rawTranscriptInput').value;
+    const count = countMaskingChanges(raw, { clientName: state.record.client });
+    el('maskPreviewText').textContent = count
+      ? `마스킹하면 ${count}건이 가려집니다. 전화번호·주민번호·이메일·대상자명 등 일부 패턴만 대상이며, 그 외 개인정보는 직접 확인하세요.`
+      : '마스킹 대상 패턴이 발견되지 않았습니다. 그 외 개인정보가 없는지 직접 확인하세요.';
+  });
+  el('btnUndoMask').addEventListener('click', () => {
+    if (state.maskUndoText === null) return;
+    el('rawTranscriptInput').value = state.maskUndoText;
+    state.record.rawSourceText = state.maskUndoText;
+    state.maskUndoText = null;
+    el('btnUndoMask').classList.add('hidden');
+    el('maskPreviewText').textContent = '마스킹을 되돌렸습니다.';
+    markDirty({ autoField: true });
+  });
+  el('btnConfirmAuto').addEventListener('click', () => {
+    state.record.autoConfirmed = true;
+    el('autoGeneratedBanner').classList.add('hidden');
+    showToast('자동정리 내용 확인으로 표시했습니다.', 'success');
+    markDirty({ material: false });
+  });
 
-  // 기본정보 및 본문 바인딩
   el('fieldDate').addEventListener('input', (e) => {
     state.record.date = e.target.value;
     renderSheetPreview();
     markDirty();
   });
-
   el('fieldCounselor').addEventListener('input', (e) => {
     state.record.counselor = e.target.value;
     renderSheetPreview();
     markDirty();
   });
-
   el('fieldClientSelect').addEventListener('change', (e) => {
-    if (e.target.value) {
-      state.record.client = e.target.value;
-      el('fieldClientInput').value = e.target.value;
+    const entry = state.clients[Number(e.target.value)];
+    if (entry) {
+      state.record.client = entry.name;
+      state.record.clientCode = entry.code;
+      el('fieldClientInput').value = entry.name;
+      el('fieldClientCode').value = entry.code;
+      el('chkRecordingConsent').checked = false;
       renderSheetPreview();
       markDirty();
     }
   });
-
   el('fieldClientInput').addEventListener('input', (e) => {
     state.record.client = e.target.value;
-    if (!state.clients.includes(e.target.value)) {
-      el('fieldClientSelect').value = '';
-    }
     renderSheetPreview();
     markDirty();
   });
-
-  el('btnSaveClientPreset').addEventListener('click', () => {
+  el('fieldClientInput').addEventListener('change', () => {
+    el('chkRecordingConsent').checked = false;
+  });
+  el('fieldClientCode').addEventListener('input', (e) => {
+    state.record.clientCode = e.target.value.trim();
+    renderSheetPreview();
+    markDirty();
+  });
+  el('btnSaveClientPreset').addEventListener('click', async () => {
     const name = el('fieldClientInput').value.trim();
-    if (!name) {
-      showToast('목록에 저장할 대상자 성명(또는 코드)을 입력하세요.', 'error');
+    const code = el('fieldClientCode').value.trim();
+    if (!name && !code) {
+      showToast('목록에 저장할 대상자 이름 또는 가명 코드를 입력하세요.', 'error');
       return;
     }
-    state.clients = saveClientPreset(name);
+    if (!code) {
+      showToast('파일명 보호를 위해 가명 코드/사례번호를 함께 입력해 주세요.', 'error');
+      el('fieldClientCode').focus();
+      return;
+    }
+    state.clients = saveClientPreset({ name, code });
     renderClientSelect();
-    el('fieldClientSelect').value = name;
-    showToast(`대상자 목록에 '${name}'을(를) 추가했습니다.`, 'success');
+    showToast('대상자 목록에 추가했습니다.', 'success');
+    const folder = getActiveSaveFolderId();
+    if (folder && isDriveAuthenticated()) {
+      try {
+        state.clients = saveClients(await syncClientsWithDrive(state.clients, folder));
+        renderClientSelect();
+      } catch (err) {
+        showToast(`대상자 목록 드라이브 동기화 실패: ${err.message}`, 'error');
+      }
+    }
   });
-
   el('fieldMethodEtc').addEventListener('input', (e) => {
     state.record.methodEtc = e.target.value;
     renderSheetPreview();
     markDirty();
   });
-
   el('fieldTypeEtc').addEventListener('input', (e) => {
     state.record.typeEtc = e.target.value;
     renderSheetPreview();
     markDirty();
   });
-
   bindTimeInputs();
 
   const textFieldMap = [
     ['fieldTopic', 'topic'],
     ['fieldContent', 'content'],
     ['fieldResult', 'result'],
+    ['fieldIntervention', 'intervention'],
+    ['fieldResponse', 'response'],
+    ['fieldEvaluation', 'evaluation'],
+    ['fieldPlan', 'plan'],
+    ['fieldNextAppointment', 'nextAppointment'],
+    ['fieldApprover', 'approver'],
     ['fieldNotes', 'notes'],
     ['rawTranscriptInput', 'rawSourceText'],
   ];
@@ -1131,20 +1567,75 @@ function bindEvents() {
     el(domId).addEventListener('input', (e) => {
       state.record[key] = e.target.value;
       renderSheetPreview();
-      markDirty();
+      markDirty({ autoField: AUTO_GENERATED_KEYS.includes(key) });
     });
   });
+  el('fieldRisk').addEventListener('change', (e) => {
+    state.record.risk = e.target.value;
+    renderSheetPreview();
+    markDirty({ autoField: true });
+  });
+  el('fieldStatus').addEventListener('change', (e) => {
+    const next = e.target.value;
+    if ((next === 'reviewed' || next === 'final') && !validateOrShow(next)) {
+      e.target.value = state.record.status;
+      return;
+    }
+    state.record.status = next;
+    setSaveState('상태 변경됨');
+    markDirty({ material: false });
+  });
+  el('fieldTemplateSelect').addEventListener('change', (e) => {
+    const tpl = TEMPLATES[e.target.value];
+    if (!tpl) return;
+    for (const [key, value] of Object.entries(tpl)) {
+      if (value && !String(state.record[key] || '').trim()) {
+        state.record[key] = value;
+      }
+    }
+    syncFormFromRecord();
+    markDirty({ autoField: true });
+    showToast('템플릿을 비어 있는 칸에만 채웠습니다.', 'success');
+  });
+  el('chkIncludeRaw').addEventListener('change', (e) => {
+    state.record.includeRawInSave = e.target.checked;
+    markDirty({ material: false });
+  });
 
-  // 새 일지 / 목록 / 저장 / 출력
+  el('btnMarkReviewed').addEventListener('click', () => {
+    if (!validateOrShow('reviewed')) return;
+    state.record.status = 'reviewed';
+    syncFormFromRecord();
+    setSaveState('검토 완료');
+    markDirty({ material: false });
+  });
+  el('btnMarkFinal').addEventListener('click', () => {
+    if (!validateOrShow('final')) return;
+    state.record.status = 'final';
+    syncFormFromRecord();
+    setSaveState('최종확정');
+    markDirty({ material: false });
+    showToast('최종확정 상태입니다. 드라이브에 저장할 수 있습니다.', 'success');
+  });
+
   el('btnNewLog').addEventListener('click', () => {
     if (state.isDirty && !window.confirm('현재 작성 중인 내용을 비우고 새 상담일지를 시작할까요?')) {
       return;
     }
     clearLoadedAudio();
+    clearDraft();
     const keepCounselor = state.record.counselor;
     state.record = createEmptyRecord();
     state.record.counselor = keepCounselor;
+    state.record.counselorEmail = state.driveEmail;
+    state.record.createdByEmail = state.driveEmail;
     state.isDirty = false;
+    state.maskUndoText = null;
+    el('btnUndoMask').classList.add('hidden');
+    el('maskPreviewText').textContent = '';
+    el('analyzeStatusText').textContent = '';
+    el('chkRecordingConsent').checked = false;
+    el('fieldTemplateSelect').value = '';
     syncFormFromRecord();
     setSaveState('새 일지');
   });
@@ -1152,8 +1643,14 @@ function bindEvents() {
   el('btnOpenSavedLogs').addEventListener('click', openSavedLogsModal);
   el('btnSaveLocal').addEventListener('click', handleSaveLocal);
   el('btnSaveToDrive').addEventListener('click', handleSaveToDrive);
-  el('btnDownloadWord').addEventListener('click', () => downloadWordDocument(state.record));
-  el('btnPrintPdf').addEventListener('click', () => window.print());
+  el('btnDownloadWord').addEventListener('click', () => {
+    if (!validateOrShow('draft')) return;
+    downloadWordDocument(state.record, { includeRaw: el('chkIncludeRaw').checked });
+  });
+  el('btnPrintPdf').addEventListener('click', () => {
+    if (!validateOrShow('draft')) return;
+    window.print();
+  });
 
   el('btnExportEncryptedBackup').addEventListener('click', handleExportEncryptedBackup);
   el('importBackupInput').addEventListener('change', async (e) => {
@@ -1163,19 +1660,52 @@ function bindEvents() {
   });
 
   window.addEventListener('beforeunload', (e) => {
-    if (state.settings.sharedPcMode && state.isDirty) {
+    if (state.isDirty) {
       e.preventDefault();
       e.returnValue = '';
     }
   });
+  ['pointerdown', 'keydown', 'touchstart'].forEach((eventName) => {
+    window.addEventListener(eventName, resetIdleTimer, { passive: true });
+  });
+}
+
+function renderFacilityPolicy() {
+  const versionText = `버전 ${APP_VERSION} · 최종 수정일 ${APP_LAST_UPDATED}`;
+  el('appVersionLabel').textContent = versionText;
+  el('loginSupportText').textContent = FACILITY_POLICY.supportContact
+    ? `접속이 안 되면 ${FACILITY_POLICY.supportContact}에 문의하세요.`
+    : '접속이 안 되면 시설 관리자에게 문의하세요.';
+  const parts = [];
+  if (FACILITY_POLICY.retentionPeriod) parts.push(`보관 기간: ${FACILITY_POLICY.retentionPeriod}`);
+  if (FACILITY_POLICY.destructionOwner) parts.push(`파기 담당: ${FACILITY_POLICY.destructionOwner}`);
+  el('facilityPolicyText').textContent = parts.length
+    ? `${parts.join(' · ')}. 자세한 내용은 시설 규정을 따릅니다.`
+    : '보관 기간과 파기 절차는 시설 규정을 따릅니다. 자세한 내용은 시설 관리자에게 문의하세요.';
+  const link = el('privacyPolicyLink');
+  let policyUrl = '';
+  try {
+    const parsed = new URL(FACILITY_POLICY.privacyPolicyUrl);
+    if (parsed.protocol === 'https:') policyUrl = parsed.toString();
+  } catch {}
+  if (policyUrl) {
+    link.href = policyUrl;
+    link.classList.remove('hidden');
+  } else {
+    link.removeAttribute('href');
+    link.classList.add('hidden');
+  }
 }
 
 function init() {
+  renderFacilityPolicy();
   populateTimeSelectors();
-  renderClientSelect();
-  renderCounselorHistory();
+  renderTemplateChips('interventionChips', INTERVENTION_TEMPLATES, 'fieldIntervention', 'intervention');
+  renderTemplateChips('responseChips', RESPONSE_TEMPLATES, 'fieldResponse', 'response');
+  renderTemplateChips('planChips', PLAN_TEMPLATES, 'fieldPlan', 'plan');
   updateDriveAuthUi();
   bindEvents();
+  // 로그인 전에는 대상자·상담자 목록과 작성 내용을 화면에 올리지 않는다.
   syncFormFromRecord();
   setSaveState('새 일지');
   showLoginGate();

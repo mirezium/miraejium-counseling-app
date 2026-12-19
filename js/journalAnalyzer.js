@@ -4,6 +4,8 @@
  * 2) 내 PC 로컬 Ollama (localhost 전용)
  */
 
+import { assertLocalServiceUrl } from './config.js?v=20261219c';
+
 const STOP_WORDS = new Set([
   '그리고', '그러나', '하지만', '그래서', '또한', '대한', '관련', '대해', '통해', '위해',
   '정도', '부분', '이야기', '말씀', '상담', '내담자', '대상자', '상담자', '담당자',
@@ -28,13 +30,27 @@ const NOTES_KEYWORDS = [
 /**
  * 전화번호, 주민등록번호, 이메일 등 민감 식별정보를 로컬에서 마스킹
  */
-export function maskSensitiveInfo(text) {
+export function maskSensitiveInfo(text, { clientName = '' } = {}) {
   if (!text) return '';
-  return text
+  let out = text
     .replace(/\b\d{6}\s*-\s*[1-4]\d{6}\b/g, '[주민번호 마스킹]')
     .replace(/\b01[016789][-\s]?\d{3,4}[-\s]?\d{4}\b/g, '[연락처 마스킹]')
     .replace(/\b0\d{1,2}[-\s]?\d{3,4}[-\s]?\d{4}\b/g, '[전화번호 마스킹]')
-    .replace(/[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}/g, '[이메일 마스킹]');
+    .replace(/[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}/g, '[이메일 마스킹]')
+    .replace(/\b\d{4}[-\s]\d{4}[-\s]\d{4}[-\s]\d{4}\b/g, '[카드번호 마스킹]');
+  const name = String(clientName || '').trim();
+  if (name.length >= 2) {
+    out = out.split(name).join('[대상자명 마스킹]');
+  }
+  return out;
+}
+
+/** 마스킹으로 바뀌는 건수를 센다 (적용 전 안내용). */
+export function countMaskingChanges(text, options = {}) {
+  if (!text) return 0;
+  const masked = maskSensitiveInfo(text, options);
+  if (masked === text) return 0;
+  return (masked.match(/\[[^\]]*마스킹\]/g) || []).length;
 }
 
 function cleanFillerNoise(text) {
@@ -52,10 +68,8 @@ function cleanFillerNoise(text) {
 function parseStructuredLabels(rawText) {
   const lines = rawText.split('\n');
   const sections = {
-    topic: [],
-    content: [],
-    result: [],
-    notes: [],
+    topic: [], content: [], result: [], notes: [],
+    intervention: [], response: [], evaluation: [], plan: [], risk: [], nextAppointment: [],
   };
   let currentKey = null;
   let matchedCount = 0;
@@ -64,7 +78,13 @@ function parseStructuredLabels(rawText) {
     { key: 'topic', regex: /^(?:\[?\s*(?:상담\s*주제|주제|제목)\s*\]?)\s*[:：\-]?\s*(.*)$/i },
     { key: 'content', regex: /^(?:\[?\s*(?:상담\s*내용|주요\s*내용|내용|대화\s*내용)\s*\]?)\s*[:：\-]?\s*(.*)$/i },
     { key: 'result', regex: /^(?:\[?\s*(?:상담\s*결과|상담자\s*의견(?:\s*및\s*개입)?|의견\s*및\s*개입|개입|소견)\s*\]?)\s*[:：\-]?\s*(.*)$/i },
-    { key: 'notes', regex: /^(?:\[?\s*(?:비고|특이사항|참고|메모|향후\s*일정)\s*\]?)\s*[:：\-]?\s*(.*)$/i },
+    { key: 'notes', regex: /^(?:\[?\s*(?:비고|특이사항|참고|메모)\s*\]?)\s*[:：\-]?\s*(.*)$/i },
+    { key: 'intervention', regex: /^(?:\[?\s*(?:개입|상담자\s*개입)\s*\]?)\s*[:：\-]?\s*(.*)$/i },
+    { key: 'response', regex: /^(?:\[?\s*(?:대상자\s*반응|반응)\s*\]?)\s*[:：\-]?\s*(.*)$/i },
+    { key: 'evaluation', regex: /^(?:\[?\s*(?:평가|상담자\s*평가)\s*\]?)\s*[:：\-]?\s*(.*)$/i },
+    { key: 'plan', regex: /^(?:\[?\s*(?:향후\s*계획|계획)\s*\]?)\s*[:：\-]?\s*(.*)$/i },
+    { key: 'risk', regex: /^(?:\[?\s*(?:위험\/?안전|위험도|안전)\s*\]?)\s*[:：\-]?\s*(.*)$/i },
+    { key: 'nextAppointment', regex: /^(?:\[?\s*(?:다음\s*약속|차기\s*일정|향후\s*일정)\s*\]?)\s*[:：\-]?\s*(.*)$/i },
   ];
 
   for (const line of lines) {
@@ -99,11 +119,18 @@ function parseStructuredLabels(rawText) {
     return null;
   }
 
+  const join = (key) => sections[key].join('\n').trim();
   return {
     topic: sections.topic.join(' ').trim(),
-    content: sections.content.join('\n').trim(),
-    result: sections.result.join('\n').trim(),
-    notes: sections.notes.join('\n').trim(),
+    content: join('content'),
+    result: join('result'),
+    notes: join('notes'),
+    intervention: join('intervention'),
+    response: join('response'),
+    evaluation: join('evaluation'),
+    plan: join('plan'),
+    risk: join('risk'),
+    nextAppointment: join('nextAppointment'),
   };
 }
 
@@ -172,8 +199,14 @@ export function analyzeLocallyBuiltIn(rawText, contextMeta = {}) {
     return {
       topic: labeled.topic || buildFallbackTopic(cleaned, contextMeta),
       content: labeled.content || cleaned,
-      result: labeled.result || buildFallbackResult(contextMeta),
+      result: labeled.result || '',
       notes: labeled.notes || '',
+      intervention: labeled.intervention || '',
+      response: labeled.response || '',
+      evaluation: labeled.evaluation || '',
+      plan: labeled.plan || '',
+      risk: labeled.risk || '',
+      nextAppointment: labeled.nextAppointment || '',
       suggestedMeta,
     };
   }
@@ -202,15 +235,9 @@ export function analyzeLocallyBuiltIn(rawText, contextMeta = {}) {
       ? formatBulletOrParagraph(contentLines)
       : formatBulletOrParagraph(sentences);
 
-  const finalResult =
-    resultLines.length > 0
-      ? formatAsActionLines(resultLines)
-      : buildFallbackResult(contextMeta);
-
-  const finalNotes =
-    notesLines.length > 0
-      ? formatAsActionLines(notesLines)
-      : '특이사항 없음 (필요 시 차기 상담 일정 및 특이사항 기재)';
+  // 원문에 없는 평가성 문구를 지어내지 않는다. 비어 있으면 상담자가 직접 채운다.
+  const finalResult = resultLines.length > 0 ? formatAsActionLines(resultLines) : '';
+  const finalNotes = notesLines.length > 0 ? formatAsActionLines(notesLines) : '';
 
   const topic = buildFallbackTopic(cleaned, contextMeta);
 
@@ -219,6 +246,12 @@ export function analyzeLocallyBuiltIn(rawText, contextMeta = {}) {
     content: finalContent,
     result: finalResult,
     notes: finalNotes,
+    intervention: '',
+    response: '',
+    evaluation: '',
+    plan: '',
+    risk: '',
+    nextAppointment: '',
     suggestedMeta,
   };
 }
@@ -246,24 +279,11 @@ function buildFallbackTopic(text, contextMeta) {
   return firstSentence.slice(0, 42) || `${typeLabel} 진행`;
 }
 
-function buildFallbackResult(contextMeta) {
-  const methodText = contextMeta.method ? `${contextMeta.method}을(를) 통해 ` : '';
-  return `- ${methodText}대상자의 현재 상황 및 주 호소 내용을 경청하고 정서적으로 지지함.\n- 향후 경과 관찰 및 필요 시 추가 상담·지원 연계를 검토할 예정임.`;
-}
-
 /**
  * 내 PC 로컬 Ollama (localhost/127.0.0.1 전용) 연동 자동 일지 완성
  */
 export async function analyzeWithLocalOllama(rawText, contextMeta, ollamaUrl, modelName) {
-  let parsed;
-  try {
-    parsed = new URL(ollamaUrl);
-  } catch {
-    throw new Error('Ollama 주소 형식이 올바르지 않습니다.');
-  }
-  if (!['localhost', '127.0.0.1', '[::1]'].includes(parsed.hostname)) {
-    throw new Error('개인정보 보호를 위해 Ollama는 localhost 또는 127.0.0.1 주소만 허용됩니다.');
-  }
+  const parsed = assertLocalServiceUrl(ollamaUrl, 'Ollama');
 
   const prompt = `다음 상담 기록을 한국어 사회복지/상담기관 표준 '상담일지' 양식에 맞춰 JSON으로만 정리하세요.
 실명이나 민감정보를 새로 추측해 넣지 마세요.
@@ -280,9 +300,16 @@ ${rawText}
 {
   "topic": "상담 주제를 한 줄로 요약",
   "content": "상담 내용 요약 (핵심 흐름과 내담자 호소 사항 중심, 줄바꿈 개조식)",
-  "result": "상담 결과 (상담자 의견 및 개입 내용, 향후 계획)",
-  "notes": "비고 (차기 일정, 특이사항, 없으면 특이사항 없음)"
-}`;
+  "result": "상담 결과 (상담자 의견)",
+  "intervention": "개입 내용 (원문에 근거가 없으면 빈 문자열)",
+  "response": "대상자 반응 (원문에 근거가 없으면 빈 문자열)",
+  "evaluation": "평가 (원문에 근거가 없으면 빈 문자열)",
+  "plan": "향후 계획 (원문에 근거가 없으면 빈 문자열)",
+  "risk": "위험/안전 (원문에 근거가 없으면 빈 문자열)",
+  "nextAppointment": "다음 약속 (원문에 근거가 없으면 빈 문자열)",
+  "notes": "비고 (특이사항, 없으면 빈 문자열)"
+}
+원문에 없는 사실이나 평가를 새로 만들지 마세요.`;
 
   const resp = await fetch(`${parsed.origin}/api/generate`, {
     method: 'POST',
@@ -296,17 +323,31 @@ ${rawText}
   });
 
   if (!resp.ok) {
-    const msg = await resp.text().catch(() => '');
-    throw new Error(`로컬 Ollama 오류 (${resp.status}): ${msg || resp.statusText}`);
+    throw new Error(`로컬 Ollama 오류 (${resp.status})`);
   }
 
   const data = await resp.json();
-  const obj = JSON.parse(data.response || '{}');
+  let obj;
+  try {
+    obj = JSON.parse(data.response || '');
+  } catch {
+    throw new Error('로컬 AI 응답을 해석하지 못했습니다. 원문을 일지에 넣지 않았으니 다시 시도하거나 직접 작성해 주세요.');
+  }
+  if (!obj || typeof obj !== 'object' || Array.isArray(obj)) {
+    throw new Error('로컬 AI 응답 형식이 올바르지 않습니다.');
+  }
+  const pick = (key) => (typeof obj[key] === 'string' ? obj[key].trim().slice(0, 20000) : '');
   return {
-    topic: (obj.topic || '').trim() || buildFallbackTopic(rawText, contextMeta),
-    content: (obj.content || '').trim() || rawText.trim(),
-    result: (obj.result || '').trim() || buildFallbackResult(contextMeta),
-    notes: (obj.notes || '').trim(),
+    topic: pick('topic') || buildFallbackTopic(rawText, contextMeta),
+    content: pick('content'),
+    result: pick('result'),
+    notes: pick('notes'),
+    intervention: pick('intervention'),
+    response: pick('response'),
+    evaluation: pick('evaluation'),
+    plan: pick('plan'),
+    risk: pick('risk'),
+    nextAppointment: pick('nextAppointment'),
     suggestedMeta: extractSuggestedMeta(rawText),
   };
 }
