@@ -191,3 +191,31 @@ test('완성된 일지 목록 탭과 일괄 인쇄 UI 존재, 잠금 시 비움'
   assert.ok(drive.includes('listSavedLogFiles'));
   assert.ok(css.includes('body.batch-printing .batch-print-area'));
 });
+
+test('인쇄 양식 테두리는 1px solid #111111 한 규격 (미리보기·인쇄·Word·일괄 인쇄)', async () => {
+  const { buildWordDocumentHtml, buildBatchPrintHtml } = await import('../js/printTemplate.js');
+  const record = { date: '2026-12-21', counselor: '가상상담자', client: '가상대상자', topic: '가상 주제', content: '가상 내용', result: '가상 결과', notes: '가상 수퍼비전' };
+  const word = buildWordDocumentHtml(record);
+  const batch = buildBatchPrintHtml([record, record]);
+  // 이중선·옛 규격이 어디에도 없어야 한다
+  for (const src of [css, html, word, batch]) {
+    assert.ok(!src.includes('double'), 'double 테두리 잔존');
+    assert.ok(!src.includes('#b8b8b8'), '옛 셀 테두리 색 잔존');
+    assert.ok(!src.includes('sheet-double-divider'), '옛 구분선 클래스 잔존');
+    assert.ok(!src.includes('row-gap-top'), '옛 행 구분 클래스 잔존');
+  }
+  // Word 양식의 모든 테두리 선언이 한 규격
+  const wordBorders = [...word.matchAll(/border(?:-(?:top|bottom|left|right))?:\s*([^;]+);/g)].map((m) => m[1].trim());
+  assert.ok(wordBorders.length >= 3);
+  assert.ok(wordBorders.every((v) => v === '1px solid #111111'), `Word 테두리 규격 불일치: ${wordBorders.join(', ')}`);
+  // 미리보기/인쇄 CSS의 양식 테두리 선언이 한 규격 (겹침 방지용 none 제외)
+  const sheetCss = css.slice(css.indexOf('.counseling-sheet'), css.indexOf('.th-sub'));
+  const sheetBorders = [...sheetCss.matchAll(/border(?:-(?:top|bottom|left|right))?:\s*([^;]+);/g)]
+    .map((m) => m[1].trim())
+    .filter((v) => v !== 'none');
+  assert.ok(sheetBorders.length >= 3);
+  assert.ok(sheetBorders.every((v) => v === '1px solid #111111'), `양식 테두리 규격 불일치: ${sheetBorders.join(', ')}`);
+  // 경계 겹침 방지: 표 바깥쪽 셀 테두리는 끄고 외곽 프레임 한 줄만 남긴다
+  assert.ok(css.includes('.sheet-table tr th:first-child'));
+  assert.ok(batch.includes('sheet-divider'));
+});

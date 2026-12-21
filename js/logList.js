@@ -3,7 +3,7 @@
  * 목록에는 상담 내용 본문을 담지 않는다. 드라이브 항목은 메타데이터만 보관하고,
  * 본문은 열기·인쇄 시점에 다시 불러온다.
  */
-import { maskClientName, normalizeRecord } from './record.js?v=20261221f';
+import { maskClientName, normalizeRecord } from './record.js?v=20261221g';
 
 /** 목록 표시용 대상자: 가명 코드 우선, 없으면 중간 글자 가린 이름. */
 export function clientDisplayLabel(record) {
