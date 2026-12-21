@@ -14,7 +14,7 @@ import {
   APP_LAST_UPDATED,
   FACILITY_POLICY,
   assertLocalServiceUrl,
-} from './config.js?v=20261221d';
+} from './config.js?v=20261221e';
 import {
   createEmptyRecord,
   sanitizeRecordForSave,
@@ -25,7 +25,7 @@ import {
   STATUS_LABELS,
   AUTO_GENERATED_KEYS,
   applyRecordEdit,
-} from './record.js?v=20261221d';
+} from './record.js?v=20261221e';
 import {
   loadSettings,
   saveSettings,
@@ -48,7 +48,7 @@ import {
   clearMemoryLists,
   applySharedPcMode,
   draftBelongsTo,
-} from './storage.js?v=20261221d';
+} from './storage.js?v=20261221e';
 import {
   extractFolderId,
   isDriveAuthenticated,
@@ -60,28 +60,28 @@ import {
   saveCounselingLogToDrive,
   syncClientsWithDrive,
   fetchClientsFromDrive,
-} from './googleDrive.js?v=20261221d';
+} from './googleDrive.js?v=20261221e';
 import {
   transcribeWithBrowserWhisper,
   transcribeWithLocalServer,
-} from './audioTranscriber.js?v=20261221d';
+} from './audioTranscriber.js?v=20261221e';
 import {
   maskSensitiveInfo,
   countMaskingChanges,
   analyzeJournal,
-} from './journalAnalyzer.js?v=20261221d';
-import { downloadWordDocument } from './printTemplate.js?v=20261221d';
+} from './journalAnalyzer.js?v=20261221e';
+import { downloadWordDocument } from './printTemplate.js?v=20261221e';
 import {
   isDocxFile,
   extractDocxText,
   cleanTranscriptText,
-} from './transcriptImport.js?v=20261221d';
+} from './transcriptImport.js?v=20261221e';
 import {
   createAinoteClient,
   normalizeAinotePort,
   DEFAULT_AINOTE_PORT,
   DEFAULT_HELPER_PORT,
-} from './ainoteLocal.js?v=20261221d';
+} from './ainoteLocal.js?v=20261221e';
 
 const el = (id) => document.getElementById(id);
 

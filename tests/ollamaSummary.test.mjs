@@ -26,8 +26,8 @@ function fakeOllamaFetch(seen) {
 test('Ollama 프롬프트는 요약 중심으로 문장 수·제외 항목을 명시한다', () => {
   const prompt = buildOllamaPrompt(fakeRaw, {});
   assert.ok(prompt.includes('그대로 복사하지 말고'));
-  assert.ok(prompt.includes('3~6문장'));
-  assert.ok(prompt.includes('2~5문장'));
+  assert.ok(prompt.includes('6~10문장'));
+  assert.ok(prompt.includes('4~7문장'));
   assert.ok(prompt.includes('군말·반복·맞장구'));
   assert.ok(prompt.includes('숫자·날짜·시간·약속'));
   assert.ok(prompt.includes('원문에 없는 사실이나 평가'));

@@ -4,7 +4,7 @@
 
 export const ALLOWED_EMAIL_DOMAIN = 'mirezium.com';
 
-export const APP_VERSION = '2026.12.21.4';
+export const APP_VERSION = '2026.12.21.5';
 export const APP_LAST_UPDATED = '2026-12-21';
 
 /**
