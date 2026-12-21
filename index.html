@@ -10,7 +10,7 @@
   <title>상담일지앱 - 미래지움</title>
   <meta name="description" content="미래지움 직원 전용 상담일지 작성 도구" />
   <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Crect width='16' height='16' fill='%232f6f4f'/%3E%3C/svg%3E" />
-  <link rel="stylesheet" href="./styles.css?v=20261221a" />
+  <link rel="stylesheet" href="./styles.css?v=20261221b" />
   <script src="https://accounts.google.com/gsi/client" async defer></script>
 </head>
 <body>
@@ -48,7 +48,7 @@
           개인정보·데이터 흐름 안내
         </button>
       </div>
-      <p class="helper-text">연동 설정 변경은 로그인 후에만 할 수 있습니다. <span id="loginSupportText">접속이 안 되면 시설 관리자에게 문의하세요.</span> · <span id="appVersionLabel">버전 2026.12.21.1</span></p>
+      <p class="helper-text">연동 설정 변경은 로그인 후에만 할 수 있습니다. <span id="loginSupportText">접속이 안 되면 시설 관리자에게 문의하세요.</span> · <span id="appVersionLabel">버전 2026.12.21.2</span></p>
     </div>
   </section>
 
@@ -124,6 +124,14 @@
                 hidden
               />
             </label>
+
+            <button id="btnAinoteImport" class="source-btn" type="button">
+              <span class="source-icon">📓</span>
+              <span>
+                <strong>AINOTE에서 자동 가져오기</strong>
+                <small>이 컴퓨터의 AINOTE PC 앱에서 최근 녹음 노트 전사 불러오기</small>
+              </span>
+            </button>
           </div>
 
           <details class="ainote-guide">
@@ -131,8 +139,9 @@
             <ol>
               <li><strong>녹음 파일 방식 (외부 전송 없음):</strong> AINOTE에서는 녹음만 하고 자동 동기화와 온라인 전사는 꺼 두세요. 녹음 파일(MP3)을 USB나 앱으로 컴퓨터에 옮겨 위에서 불러오면, 전사는 이 기기 안에서만 이뤄집니다.</li>
               <li><strong>전사 텍스트 방식:</strong> AINOTE에서 전사한 내용을 Word(.docx)나 TXT로 내보내 불러오세요. 시간 표시는 자동으로 정리됩니다. 화자 표시가 번호(화자 1 등)로 되어 있으면 원문에서 내담자:/상담자:로 바꾸면 더 정확히 나뉩니다.</li>
+              <li><strong>자동 가져오기 방식:</strong> 이 컴퓨터에 AINOTE PC 앱이 설치·로그인·동기화돼 있으면 [AINOTE에서 자동 가져오기]로 최근 녹음 노트의 전사를 바로 불러올 수 있습니다. PC 앱이 없거나 동기화가 꺼져 있으면 가져올 수 없습니다.</li>
             </ol>
-            <p class="helper-text"><strong>주의:</strong> 전사 텍스트 방식은 전사 과정에서 녹음이 iFLYTEK 클라우드를 거칩니다. 시설 개인정보 기준과 내담자 동의를 먼저 확인하세요. 파일명에는 대상자 실명을 넣지 마세요.</p>
+            <p class="helper-text"><strong>주의:</strong> 전사 텍스트 방식과 자동 가져오기 방식은 전사·동기화 과정에서 녹음이 iFLYTEK 클라우드를 거칩니다. 시설 개인정보 기준과 내담자 동의를 먼저 확인하세요. 파일명에는 대상자 실명을 넣지 마세요. 노트 제목에도 실명을 넣지 마세요.</p>
           </details>
           <p id="sourceImportHint" class="helper-text" aria-live="polite"></p>
 
@@ -464,6 +473,26 @@
     </div>
   </dialog>
 
+  <!-- 모달 1-1: AINOTE PC 앱에서 자동 가져오기 (읽기 전용) -->
+  <dialog id="ainoteModal" class="app-modal" aria-labelledby="ainoteTitle">
+    <div class="modal-header">
+      <h3 id="ainoteTitle">AINOTE에서 자동 가져오기</h3>
+      <button class="btn-icon" data-close-modal="ainoteModal" type="button" aria-label="닫기">✕</button>
+    </div>
+    <div class="modal-body">
+      <div class="notice-box">
+        <p>이 컴퓨터의 AINOTE PC 앱에서 최근 30일 노트를 읽어 옵니다. 녹음이 Air 2에서 iFLYTEK 클라우드를 거쳐 PC 앱으로 동기화된 전제이므로, 시설 개인정보 기준과 내담자 동의를 먼저 확인하세요. PC 앱이 없거나 동기화가 꺼져 있으면 가져올 수 없습니다. 목록과 내용은 저장하지 않으며, 노트를 고치거나 지우지 않습니다.</p>
+      </div>
+      <div class="modal-toolbar">
+        <span id="ainoteStatusText" class="helper-text" aria-live="polite">최근 노트 목록을 불러오는 중...</span>
+        <button id="btnRefreshAinoteNotes" class="btn btn-outline btn-sm" type="button">새로고침</button>
+      </div>
+      <div id="ainoteNoteList" class="drive-file-list">
+        <p class="empty-state">AINOTE PC 앱에 연결하는 중...</p>
+      </div>
+    </div>
+  </dialog>
+
   <!-- 모달 2: 저장된 일지 목록 (로컬 + 드라이브 백업) -->
   <dialog id="savedLogsModal" class="app-modal" aria-labelledby="savedLogsTitle">
     <div class="modal-header">
@@ -538,6 +567,19 @@
         <small class="helper-text">localhost 또는 127.0.0.1 주소만 저장할 수 있습니다. 외부 AI 서버 주소는 차단됩니다.</small>
       </div>
 
+      <div class="form-field">
+        <label for="settingAinotePort">AINOTE PC 앱 로컬 포트 &amp; 토큰 (자동 가져오기, 선택 사항)</label>
+        <div class="form-grid-2">
+          <input id="settingAinotePort" type="number" min="1" max="65535" step="1" placeholder="46588" autocomplete="off" />
+          <input id="settingAinoteToken" type="password" placeholder="토큰 (필요한 경우에만)" autocomplete="new-password" />
+        </div>
+        <small class="helper-text">이 컴퓨터(127.0.0.1)의 AINOTE PC 앱에만 연결합니다. 외부 서버 주소는 사용할 수 없습니다. 토큰은 저장돼도 화면에 다시 표시되지 않으며, 비워 두면 기존 토큰이 유지됩니다.</small>
+        <label class="checkbox-inline">
+          <input id="settingAinoteTokenClear" type="checkbox" />
+          <span>저장된 AINOTE 토큰 지우기</span>
+        </label>
+      </div>
+
       <hr class="divider" />
 
       <div class="security-controls">
@@ -601,6 +643,6 @@
   <div id="toastContainer" class="toast-container no-print" aria-live="polite"></div>
 
   <noscript><p class="noscript-msg">이 앱은 JavaScript가 필요합니다. 브라우저에서 JavaScript를 허용해 주세요.</p></noscript>
-  <script type="module" src="./js/app.js?v=20261221a"></script>
+  <script type="module" src="./js/app.js?v=20261221b"></script>
 </body>
 </html>

@@ -14,7 +14,7 @@ import {
   APP_LAST_UPDATED,
   FACILITY_POLICY,
   assertLocalServiceUrl,
-} from './config.js?v=20261221a';
+} from './config.js?v=20261221b';
 import {
   createEmptyRecord,
   sanitizeRecordForSave,
@@ -25,7 +25,7 @@ import {
   STATUS_LABELS,
   AUTO_GENERATED_KEYS,
   applyRecordEdit,
-} from './record.js?v=20261221a';
+} from './record.js?v=20261221b';
 import {
   loadSettings,
   saveSettings,
@@ -48,7 +48,7 @@ import {
   clearMemoryLists,
   applySharedPcMode,
   draftBelongsTo,
-} from './storage.js?v=20261221a';
+} from './storage.js?v=20261221b';
 import {
   extractFolderId,
   isDriveAuthenticated,
@@ -60,23 +60,28 @@ import {
   saveCounselingLogToDrive,
   syncClientsWithDrive,
   fetchClientsFromDrive,
-} from './googleDrive.js?v=20261221a';
+} from './googleDrive.js?v=20261221b';
 import {
   transcribeWithBrowserWhisper,
   transcribeWithLocalServer,
-} from './audioTranscriber.js?v=20261221a';
+} from './audioTranscriber.js?v=20261221b';
 import {
   maskSensitiveInfo,
   countMaskingChanges,
   analyzeLocallyBuiltIn,
   analyzeWithLocalOllama,
-} from './journalAnalyzer.js?v=20261221a';
-import { downloadWordDocument } from './printTemplate.js?v=20261221a';
+} from './journalAnalyzer.js?v=20261221b';
+import { downloadWordDocument } from './printTemplate.js?v=20261221b';
 import {
   isDocxFile,
   extractDocxText,
   cleanTranscriptText,
-} from './transcriptImport.js?v=20261221a';
+} from './transcriptImport.js?v=20261221b';
+import {
+  createAinoteClient,
+  normalizeAinotePort,
+  DEFAULT_AINOTE_PORT,
+} from './ainoteLocal.js?v=20261221b';
 
 const el = (id) => document.getElementById(id);
 
@@ -188,6 +193,8 @@ function clearSensitiveState() {
   el('fieldClientSelect').innerHTML = '<option value="">-- 저장된 대상자 선택 --</option>';
   el('counselorHistoryList').innerHTML = '';
   el('driveFileList').innerHTML = '';
+  el('ainoteNoteList').innerHTML = '';
+  el('ainoteStatusText').textContent = '';
   el('localLogList').innerHTML = '';
   el('driveSearchInput').value = '';
   el('chkRecordingConsent').checked = false;
@@ -497,6 +504,118 @@ async function handleLocalSourceFile(file) {
     if (epoch !== state.sessionEpoch) return;
     // 실패해도 기존 원문·녹음은 지우지 않는다.
     showToast(`파일 불러오기 실패: ${err.message} 기존 원문은 그대로 두었습니다.`, 'error');
+  }
+}
+
+// =====================================================
+// AINOTE PC 앱 자동 가져오기 (같은 컴퓨터 로컬 API, 읽기 전용)
+// =====================================================
+function getAinoteClient() {
+  return createAinoteClient({
+    port: state.settings.ainotePort ?? DEFAULT_AINOTE_PORT,
+    token: state.settings.ainoteToken || '',
+  });
+}
+
+async function openAinoteImportModal() {
+  if (!isDriveAuthenticated()) {
+    showToast('AINOTE 자동 가져오기는 로그인 후에만 사용할 수 있습니다.', 'error');
+    return;
+  }
+  el('ainoteModal').showModal();
+  await refreshAinoteNotes();
+}
+
+async function refreshAinoteNotes() {
+  const epoch = state.sessionEpoch;
+  const listEl = el('ainoteNoteList');
+  const statusEl = el('ainoteStatusText');
+  listEl.innerHTML = '<p class="empty-state">AINOTE PC 앱에 연결하는 중...</p>';
+  statusEl.textContent = '최근 노트 목록을 불러오는 중...';
+  try {
+    const client = getAinoteClient();
+    await client.checkHealth();
+    const notes = await client.listRecentNotes({ days: 30, limit: 50 });
+    if (epoch !== state.sessionEpoch) return;
+    if (notes.length === 0) {
+      listEl.innerHTML =
+        '<p class="empty-state">최근 30일 안에 수정된 노트가 없습니다. AINOTE PC 앱에서 동기화가 끝났는지 확인해 주세요.</p>';
+      statusEl.textContent = '가져올 노트가 없습니다.';
+      return;
+    }
+    statusEl.textContent = `최근 노트 ${notes.length}건입니다. 가져올 녹음 노트를 고르세요.`;
+    listEl.innerHTML = '';
+    notes.forEach((note) => {
+      const item = document.createElement('div');
+      item.className = 'drive-file-item';
+      const meta = document.createElement('div');
+      meta.className = 'drive-file-meta';
+      const title = document.createElement('strong');
+      title.textContent = `📓 ${note.name}`;
+      const sub = document.createElement('small');
+      sub.textContent = note.updateTimeMs
+        ? new Date(note.updateTimeMs).toLocaleString('ko-KR')
+        : '수정 시각 알 수 없음';
+      meta.append(title, sub);
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'btn btn-primary btn-sm';
+      btn.textContent = '가져오기';
+      btn.addEventListener('click', () => importAinoteNote(note, btn));
+      item.append(meta, btn);
+      listEl.appendChild(item);
+    });
+  } catch (err) {
+    if (epoch !== state.sessionEpoch) return;
+    listEl.innerHTML = '';
+    const errP = document.createElement('p');
+    errP.className = 'empty-state';
+    errP.textContent = err.message;
+    listEl.appendChild(errP);
+    statusEl.textContent = 'AINOTE PC 앱에 연결하지 못했습니다.';
+  }
+}
+
+async function importAinoteNote(note, buttonEl) {
+  const epoch = state.sessionEpoch;
+  if (
+    (state.currentAudioBlob || state.record.rawSourceText.trim()) &&
+    !window.confirm('이미 불러온 파일/원문이 있습니다. AINOTE 노트 내용으로 바꿀까요?')
+  ) {
+    return;
+  }
+  const originalText = buttonEl.textContent;
+  buttonEl.disabled = true;
+  buttonEl.textContent = '가져오는 중...';
+  try {
+    const fetched = await getAinoteClient().getNoteContent(note.id);
+    // 로그아웃·유휴 잠금 뒤에 완료된 가져오기는 버린다.
+    if (epoch !== state.sessionEpoch || !isDriveAuthenticated()) return;
+    if (!fetched.content.trim()) {
+      showToast(
+        '선택한 노트에서 읽을 수 있는 전사 텍스트가 없습니다. 기존 원문은 그대로 두었습니다.',
+        'error'
+      );
+      return;
+    }
+    el('ainoteModal').close();
+    // 목록·내용은 따로 저장하지 않는다. 원문은 기존 원칙대로 기본 제외 저장.
+    applyImportedTranscript(fetched.content, fetched.name);
+    showToast('AINOTE 노트 전사를 불러왔습니다.', 'success');
+    if (
+      window.confirm(
+        '바로 일지 자동 완성을 실행할까요?\n상담 주제·내용·결과만 채우고 수퍼비전은 그대로 유지됩니다.'
+      )
+    ) {
+      await runAutoFillJournal();
+    }
+  } catch (err) {
+    if (epoch !== state.sessionEpoch) return;
+    // 실패해도 기존 원문·녹음은 지우지 않는다.
+    showToast(`AINOTE 가져오기 실패: ${err.message} 기존 원문은 그대로 두었습니다.`, 'error');
+  } finally {
+    buttonEl.disabled = false;
+    buttonEl.textContent = originalText;
   }
 }
 
@@ -1264,6 +1383,13 @@ function openSettingsModal() {
   el('settingLocalWhisperUrl').value = s.localWhisperUrl || '';
   el('settingOllamaUrl').value = s.ollamaUrl || '';
   el('settingOllamaModel').value = s.ollamaModel || '';
+  el('settingAinotePort').value = s.ainotePort ?? DEFAULT_AINOTE_PORT;
+  // 토큰은 저장돼 있어도 화면에 다시 표시하지 않는다.
+  el('settingAinoteToken').value = '';
+  el('settingAinoteToken').placeholder = s.ainoteToken
+    ? '토큰이 저장돼 있습니다 (바꾸려면 새 토큰 입력)'
+    : '토큰 (필요한 경우에만)';
+  el('settingAinoteTokenClear').checked = false;
   el('settingSharedPcMode').checked = Boolean(s.sharedPcMode);
   el('settingsModal').showModal();
 }
@@ -1274,13 +1400,19 @@ function saveSettingsFromModal() {
     return;
   }
   const previous = state.settings;
+  let ainotePort;
   try {
     assertLocalServiceUrl(el('settingLocalWhisperUrl').value.trim() || 'http://127.0.0.1:8000/transcribe', '로컬 Whisper 서버');
     assertLocalServiceUrl(el('settingOllamaUrl').value.trim() || 'http://127.0.0.1:11434', 'Ollama');
+    ainotePort = normalizeAinotePort(el('settingAinotePort').value.trim());
   } catch (err) {
     showToast(err.message, 'error');
     return;
   }
+  const ainoteTokenInput = el('settingAinoteToken').value.trim();
+  const ainoteToken = el('settingAinoteTokenClear').checked
+    ? ''
+    : ainoteTokenInput || previous.ainoteToken || '';
   state.settings = {
     googleClientId: el('settingClientId').value.trim(),
     defaultFolderPath:
@@ -1290,6 +1422,8 @@ function saveSettingsFromModal() {
     localWhisperUrl: el('settingLocalWhisperUrl').value.trim() || 'http://127.0.0.1:8000/transcribe',
     ollamaUrl: el('settingOllamaUrl').value.trim() || 'http://127.0.0.1:11434',
     ollamaModel: el('settingOllamaModel').value.trim() || 'qwen2.5:7b',
+    ainotePort,
+    ainoteToken,
     sharedPcMode: el('settingSharedPcMode').checked,
     settingsVersion: 2,
     sharedPcModeNoticePending: false,
@@ -1430,6 +1564,8 @@ function bindEvents() {
     }
   });
   el('btnRefreshDriveFiles').addEventListener('click', refreshDriveFilesList);
+  el('btnAinoteImport').addEventListener('click', openAinoteImportModal);
+  el('btnRefreshAinoteNotes').addEventListener('click', refreshAinoteNotes);
   el('driveSearchInput').addEventListener('input', () => {
     clearTimeout(state.searchTimerId);
     state.searchTimerId = setTimeout(refreshDriveFilesList, 400);
