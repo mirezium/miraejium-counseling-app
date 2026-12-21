@@ -10,7 +10,7 @@
   <title>상담일지앱 - 미래지움</title>
   <meta name="description" content="미래지움 직원 전용 상담일지 작성 도구" />
   <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Crect width='16' height='16' fill='%232f6f4f'/%3E%3C/svg%3E" />
-  <link rel="stylesheet" href="./styles.css?v=20261221f" />
+  <link rel="stylesheet" href="./styles.css?v=20261221g" />
   <script src="https://accounts.google.com/gsi/client" async defer></script>
 </head>
 <body>
@@ -48,7 +48,7 @@
           개인정보·데이터 흐름 안내
         </button>
       </div>
-      <p class="helper-text">연동 설정 변경은 로그인 후에만 할 수 있습니다. <span id="loginSupportText">접속이 안 되면 시설 관리자에게 문의하세요.</span> · <span id="appVersionLabel">버전 2026.12.21.6</span></p>
+      <p class="helper-text">연동 설정 변경은 로그인 후에만 할 수 있습니다. <span id="loginSupportText">접속이 안 되면 시설 관리자에게 문의하세요.</span> · <span id="appVersionLabel">버전 2026.12.21.7</span></p>
     </div>
   </section>
 
@@ -381,7 +381,7 @@
                 <div class="sheet-title">상 담 일 지</div>
               </div>
 
-              <div class="sheet-double-divider"></div>
+              <div class="sheet-divider"></div>
 
               <table class="sheet-table sheet-meta-table">
                 <colgroup>
@@ -397,24 +397,24 @@
                     <th>담당자</th>
                     <td id="viewCounselor"></td>
                   </tr>
-                  <tr class="row-gap-top">
+                  <tr>
                     <th>대상자</th>
                     <td id="viewClient" colspan="3"></td>
                   </tr>
-                  <tr class="row-gap-top">
+                  <tr>
                     <th>상담방법</th>
                     <td id="viewMethod"></td>
                     <th>상담유형</th>
                     <td id="viewType"></td>
                   </tr>
-                  <tr class="row-gap-top">
+                  <tr>
                     <th>상담시간</th>
                     <td id="viewTime" colspan="3"></td>
                   </tr>
                 </tbody>
               </table>
 
-              <div class="sheet-double-divider"></div>
+              <div class="sheet-divider"></div>
 
               <table class="sheet-table sheet-body-table">
                 <colgroup>
@@ -719,6 +719,6 @@
   <div id="toastContainer" class="toast-container no-print" aria-live="polite"></div>
 
   <noscript><p class="noscript-msg">이 앱은 JavaScript가 필요합니다. 브라우저에서 JavaScript를 허용해 주세요.</p></noscript>
-  <script type="module" src="./js/app.js?v=20261221f"></script>
+  <script type="module" src="./js/app.js?v=20261221g"></script>
 </body>
 </html>

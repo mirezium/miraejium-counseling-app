@@ -1,5 +1,5 @@
-import { formatKoreanDate } from './config.js?v=20261221f';
-import { clientFileLabel, sanitizeFileSegment, sanitizeRecordForSave } from './record.js?v=20261221f';
+import { formatKoreanDate } from './config.js?v=20261221g';
+import { clientFileLabel, sanitizeFileSegment, sanitizeRecordForSave } from './record.js?v=20261221g';
 
 function escapeHtml(str) {
   return String(str || '')
@@ -80,11 +80,10 @@ export function buildWordDocumentHtml(record, { includeEmbeddedRecord = true, in
 <style>
   @page { size: A4 portrait; margin: 16mm 15mm; }
   body { font-family: "맑은 고딕", "Malgun Gothic", sans-serif; color: #111; }
-  .frame { width: 100%; border: 2px solid #111; border-collapse: collapse; table-layout: fixed; }
-  .title-cell { text-align: center; font-size: 20pt; font-weight: bold; letter-spacing: 12px; padding: 14px 8px; border-bottom: 3px double #222; }
-  th, td { border: 1px solid #b8b8b8; padding: 8px 10px; font-size: 10pt; vertical-align: middle; }
+  .frame { width: 100%; border: 1px solid #111111; border-collapse: collapse; table-layout: fixed; }
+  .title-cell { text-align: center; font-size: 20pt; font-weight: bold; letter-spacing: 12px; padding: 14px 8px; border-bottom: 1px solid #111111; }
+  th, td { border: 1px solid #111111; padding: 8px 10px; font-size: 10pt; vertical-align: middle; }
   th { background: #f2f2f2; text-align: center; font-weight: bold; }
-  .double-top th, .double-top td { border-top: 3px double #222; }
   .h-topic { min-height: 42px; }
   .h-content { min-height: 240px; vertical-align: top; }
   .h-result { min-height: 90px; vertical-align: top; }
@@ -125,7 +124,7 @@ export function buildWordDocumentHtml(record, { includeEmbeddedRecord = true, in
       <th>상담시간</th>
       <td colspan="3">${escapeHtml(record.time)}</td>
     </tr>
-    <tr class="double-top h-topic">
+    <tr class="h-topic">
       <th>상담 주제</th>
       <td colspan="3">${escapeHtml(record.topic)}</td>
     </tr>
@@ -187,17 +186,17 @@ export function buildSheetHtml(record) {
   return `<article class="counseling-sheet batch-sheet" aria-label="미래지움 상담일지 출력 양식">
   <div class="sheet-frame">
     <div class="sheet-title-row"><div class="sheet-title">상 담 일 지</div></div>
-    <div class="sheet-double-divider"></div>
+    <div class="sheet-divider"></div>
     <table class="sheet-table sheet-meta-table">
       <colgroup><col class="col-label" /><col class="col-half" /><col class="col-label" /><col class="col-half" /></colgroup>
       <tbody>
         <tr><th>일자</th><td>${escapeHtml(formatKoreanDate(r.date))}</td><th>담당자</th><td>${escapeHtml(r.counselor)}</td></tr>
-        <tr class="row-gap-top"><th>대상자</th><td colspan="3">${escapeHtml(clientLabel)}</td></tr>
-        <tr class="row-gap-top"><th>상담방법</th><td>${escapeHtml(formatMethodLabel(r))}</td><th>상담유형</th><td>${escapeHtml(formatTypeLabel(r))}</td></tr>
-        <tr class="row-gap-top"><th>상담시간</th><td colspan="3">${escapeHtml(r.time)}</td></tr>
+        <tr><th>대상자</th><td colspan="3">${escapeHtml(clientLabel)}</td></tr>
+        <tr><th>상담방법</th><td>${escapeHtml(formatMethodLabel(r))}</td><th>상담유형</th><td>${escapeHtml(formatTypeLabel(r))}</td></tr>
+        <tr><th>상담시간</th><td colspan="3">${escapeHtml(r.time)}</td></tr>
       </tbody>
     </table>
-    <div class="sheet-double-divider"></div>
+    <div class="sheet-divider"></div>
     <table class="sheet-table sheet-body-table">
       <colgroup><col class="col-label" /><col class="col-body" /></colgroup>
       <tbody>

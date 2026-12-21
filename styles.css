@@ -723,7 +723,7 @@ textarea {
 }
 
 .sheet-frame {
-  border: 1.8px solid #111111;
+  border: 1px solid #111111;
   flex: 1;
   display: flex;
   flex-direction: column;
@@ -742,11 +742,9 @@ textarea {
   color: #111111;
 }
 
-.sheet-double-divider {
-  height: 4px;
-  border-top: 1px solid #222222;
-  border-bottom: 1px solid #222222;
-  background: #ffffff;
+.sheet-divider {
+  height: 0;
+  border-top: 1px solid #111111;
 }
 
 .sheet-table {
@@ -758,7 +756,7 @@ textarea {
 
 .sheet-table th,
 .sheet-table td {
-  border: 1px solid #b8b8b8;
+  border: 1px solid #111111;
   padding: 8px 10px;
   vertical-align: middle;
   word-break: break-word;
@@ -792,11 +790,6 @@ textarea {
 .sheet-meta-table th,
 .sheet-meta-table td {
   height: 36px;
-}
-
-.sheet-meta-table tr.row-gap-top th,
-.sheet-meta-table tr.row-gap-top td {
-  border-top: 3px double #b8b8b8;
 }
 
 .sheet-body-table {

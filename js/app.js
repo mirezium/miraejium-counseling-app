@@ -14,7 +14,7 @@ import {
   APP_LAST_UPDATED,
   FACILITY_POLICY,
   assertLocalServiceUrl,
-} from './config.js?v=20261221f';
+} from './config.js?v=20261221g';
 import {
   createEmptyRecord,
   sanitizeRecordForSave,
@@ -25,7 +25,7 @@ import {
   STATUS_LABELS,
   AUTO_GENERATED_KEYS,
   applyRecordEdit,
-} from './record.js?v=20261221f';
+} from './record.js?v=20261221g';
 import {
   loadSettings,
   saveSettings,
@@ -48,7 +48,7 @@ import {
   clearMemoryLists,
   applySharedPcMode,
   draftBelongsTo,
-} from './storage.js?v=20261221f';
+} from './storage.js?v=20261221g';
 import {
   extractFolderId,
   isDriveAuthenticated,
@@ -61,17 +61,17 @@ import {
   listSavedLogFiles,
   syncClientsWithDrive,
   fetchClientsFromDrive,
-} from './googleDrive.js?v=20261221f';
+} from './googleDrive.js?v=20261221g';
 import {
   transcribeWithBrowserWhisper,
   transcribeWithLocalServer,
-} from './audioTranscriber.js?v=20261221f';
+} from './audioTranscriber.js?v=20261221g';
 import {
   maskSensitiveInfo,
   countMaskingChanges,
   analyzeJournal,
-} from './journalAnalyzer.js?v=20261221f';
-import { downloadWordDocument, buildBatchPrintHtml } from './printTemplate.js?v=20261221f';
+} from './journalAnalyzer.js?v=20261221g';
+import { downloadWordDocument, buildBatchPrintHtml } from './printTemplate.js?v=20261221g';
 import {
   toLogListEntry,
   mergeLogEntries,
@@ -79,18 +79,18 @@ import {
   summarizeSelection,
   createEmptyLogListState,
   clearLogListState,
-} from './logList.js?v=20261221f';
+} from './logList.js?v=20261221g';
 import {
   isDocxFile,
   extractDocxText,
   cleanTranscriptText,
-} from './transcriptImport.js?v=20261221f';
+} from './transcriptImport.js?v=20261221g';
 import {
   createAinoteClient,
   normalizeAinotePort,
   DEFAULT_AINOTE_PORT,
   DEFAULT_HELPER_PORT,
-} from './ainoteLocal.js?v=20261221f';
+} from './ainoteLocal.js?v=20261221g';
 
 const el = (id) => document.getElementById(id);
 
