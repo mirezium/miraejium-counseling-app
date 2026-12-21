@@ -1,10 +1,11 @@
-import { AUDIO_EXTENSIONS, TEXT_EXTENSIONS, ALLOWED_EMAIL_DOMAIN } from './config.js?v=20261219e';
+import { AUDIO_EXTENSIONS, TEXT_EXTENSIONS, ALLOWED_EMAIL_DOMAIN } from './config.js?v=20261221a';
 import {
   buildWordDocumentHtml,
   buildWordFileName,
   extractRecordFromWordHtml,
-} from './printTemplate.js?v=20261219e';
-import { normalizeClientList } from './record.js?v=20261219e';
+} from './printTemplate.js?v=20261221a';
+import { normalizeClientList } from './record.js?v=20261221a';
+import { isDocxFile, extractDocxText } from './transcriptImport.js?v=20261221a';
 
 const DRIVE_API_BASE = 'https://www.googleapis.com/drive/v3';
 const DRIVE_UPLOAD_BASE = 'https://www.googleapis.com/upload/drive/v3';
@@ -167,6 +168,7 @@ export function classifyDriveFile(file) {
   }
   if (
     mimeLower === 'application/vnd.google-apps.document' ||
+    mimeLower === 'application/vnd.openxmlformats-officedocument.wordprocessingml.document' ||
     mimeLower.startsWith('text/') ||
     TEXT_EXTENSIONS.some((ext) => nameLower.endsWith(ext))
   ) {
@@ -432,6 +434,11 @@ export async function downloadDriveFile(file) {
   if (category === 'audio') {
     const blob = await resp.blob();
     return { kind: 'audio', blob, fileName: file.name, mimeType: file.mimeType || blob.type };
+  }
+
+  if (category === 'text' && isDocxFile(file.name, file.mimeType)) {
+    const text = await extractDocxText(await resp.arrayBuffer());
+    return { kind: 'text', text, fileName: file.name };
   }
 
   const text = await resp.text();
