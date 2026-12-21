@@ -10,7 +10,7 @@
   <title>상담일지앱 - 미래지움</title>
   <meta name="description" content="미래지움 직원 전용 상담일지 작성 도구" />
   <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Crect width='16' height='16' fill='%232f6f4f'/%3E%3C/svg%3E" />
-  <link rel="stylesheet" href="./styles.css?v=20261221c" />
+  <link rel="stylesheet" href="./styles.css?v=20261221d" />
   <script src="https://accounts.google.com/gsi/client" async defer></script>
 </head>
 <body>
@@ -48,7 +48,7 @@
           개인정보·데이터 흐름 안내
         </button>
       </div>
-      <p class="helper-text">연동 설정 변경은 로그인 후에만 할 수 있습니다. <span id="loginSupportText">접속이 안 되면 시설 관리자에게 문의하세요.</span> · <span id="appVersionLabel">버전 2026.12.21.3</span></p>
+      <p class="helper-text">연동 설정 변경은 로그인 후에만 할 수 있습니다. <span id="loginSupportText">접속이 안 되면 시설 관리자에게 문의하세요.</span> · <span id="appVersionLabel">버전 2026.12.21.4</span></p>
     </div>
   </section>
 
@@ -169,8 +169,8 @@
             <h2>2. 상담 원문 및 자동 일지 완성</h2>
             <div class="btn-group">
               <select id="analyzerEngineSelect" class="select-sm" title="자동 완성 방식 선택">
-                <option value="builtin">브라우저 내장 자동 정리 (설치 불필요)</option>
-                <option value="ollama">내 PC 로컬 AI (Ollama localhost)</option>
+                <option value="ollama">내 PC 로컬 AI 요약 (Ollama, 기본)</option>
+                <option value="builtin">규칙 방식 자동 정리 (요약 없음)</option>
               </select>
             </div>
           </div>
@@ -218,6 +218,7 @@
             </button>
           </div>
           <p class="helper-text">자동완성은 상담 주제·상담 내용(내담자가 말한 내용)·상담 결과(상담자가 말한 내용)만 채우고, 문장 끝말은 '~함.'으로 통일합니다. 수퍼비전은 자동완성되지 않으니 작성자가 직접 기입하세요.</p>
+          <p class="helper-text">기본 방식은 이 PC의 로컬 AI(Ollama) 요약입니다. 전사 핵심만 추려 상담 내용 3~6문장·상담 결과 2~5문장으로 정리하며, 상담 내용은 PC 밖으로 나가지 않습니다. Ollama나 연결 도우미가 꺼져 있으면 규칙 방식으로 정리하고 그 사실을 화면에 알려 드립니다. 설치 방법은 [설정 / 보안]의 Ollama 안내를 보세요.</p>
           <p class="helper-text">마스킹은 전화번호·주민번호·이메일·대상자명 등 일부 패턴만 가리는 보조 기능입니다. 적용 전 건수를 확인하고, 원문 전체를 직접 확인하세요.</p>
           <div class="btn-group">
             <button id="btnPreviewMask" class="btn btn-outline btn-sm" type="button">마스킹 미리보기</button>
@@ -559,16 +560,17 @@
       </div>
 
       <div class="form-field">
-        <label for="settingOllamaUrl">내 PC 로컬 Ollama 주소 &amp; 모델명 (선택 사항, localhost 전용)</label>
+        <label for="settingOllamaUrl">내 PC 로컬 AI(Ollama) 주소 &amp; 모델명 (자동완성 요약용, localhost 전용)</label>
         <div class="form-grid-2">
           <input id="settingOllamaUrl" type="text" placeholder="http://127.0.0.1:11434" />
           <input id="settingOllamaModel" type="text" placeholder="예: qwen2.5:7b 또는 gemma3:4b" autocomplete="off" spellcheck="false" />
         </div>
-        <small class="helper-text">localhost 또는 127.0.0.1 주소만 저장할 수 있습니다. 외부 AI 서버 주소는 차단됩니다.</small>
+        <small class="helper-text">localhost 또는 127.0.0.1 주소만 저장할 수 있습니다. 외부 AI 서버 주소는 차단되며, 요약은 이 PC 안에서만 처리됩니다.</small>
+        <small class="helper-text"><strong>설치 순서:</strong> ① ollama.com에서 Windows용 Ollama를 설치합니다. ② 명령 프롬프트에서 <code>ollama pull qwen2.5:7b</code>를 실행해 모델을 받습니다(약 4.7GB, 처음 한 번만). ③ 연결 도우미 프로그램이 실행 중이면 앱이 도우미를 거쳐 Ollama에 연결하므로 별도 허용 설정이 필요 없습니다. PC 메모리가 8GB 이하면 더 작은 모델(예: <code>ollama pull qwen2.5:3b</code> 후 모델명을 qwen2.5:3b로 변경)을 쓰세요.</small>
       </div>
 
       <div class="form-field">
-        <label for="settingAinoteHelperPort">AINOTE 자동 가져오기 연결 (선택 사항)</label>
+        <label for="settingAinoteHelperPort">AINOTE 자동 가져오기·로컬 AI 연결 도우미 (선택 사항)</label>
         <label class="checkbox-inline">
           <input id="settingAinoteUseHelper" type="checkbox" checked />
           <span>연결 도우미 프로그램 사용 (기본, 권장)</span>
@@ -578,7 +580,7 @@
           <input id="settingAinotePort" type="number" min="1" max="65535" step="1" placeholder="AINOTE 포트 46588" autocomplete="off" aria-label="AINOTE PC 앱 포트" />
         </div>
         <input id="settingAinoteToken" type="password" placeholder="토큰 (필요한 경우에만)" autocomplete="new-password" />
-        <small class="helper-text">도우미를 켜면 이 컴퓨터의 연결 도우미(기본 46589)를 거쳐 AINOTE PC 앱(기본 46588)에 연결합니다. 끄면 PC 앱에 직접 연결을 시도합니다. 어느 쪽이든 이 컴퓨터(127.0.0.1)에만 연결하며 외부 서버 주소는 사용할 수 없습니다. 토큰은 저장돼도 화면에 다시 표시되지 않으며, 비워 두면 기존 토큰이 유지됩니다.</small>
+        <small class="helper-text">도우미를 켜면 이 컴퓨터의 연결 도우미(기본 46589)를 거쳐 AINOTE PC 앱(기본 46588)과 로컬 AI Ollama(기본 11434)에 연결합니다. 끄면 PC 앱에 직접 연결을 시도합니다. 어느 쪽이든 이 컴퓨터(127.0.0.1)에만 연결하며 외부 서버 주소는 사용할 수 없습니다. 토큰은 저장돼도 화면에 다시 표시되지 않으며, 비워 두면 기존 토큰이 유지됩니다.</small>
         <label class="checkbox-inline">
           <input id="settingAinoteTokenClear" type="checkbox" />
           <span>저장된 AINOTE 토큰 지우기</span>
@@ -648,6 +650,6 @@
   <div id="toastContainer" class="toast-container no-print" aria-live="polite"></div>
 
   <noscript><p class="noscript-msg">이 앱은 JavaScript가 필요합니다. 브라우저에서 JavaScript를 허용해 주세요.</p></noscript>
-  <script type="module" src="./js/app.js?v=20261221c"></script>
+  <script type="module" src="./js/app.js?v=20261221d"></script>
 </body>
 </html>

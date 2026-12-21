@@ -1,5 +1,5 @@
-import { DEFAULT_SETTINGS } from './config.js?v=20261221c';
-import { normalizeClientList, normalizeRecord, sanitizeRecordForSave } from './record.js?v=20261221c';
+import { DEFAULT_SETTINGS } from './config.js?v=20261221d';
+import { normalizeClientList, normalizeRecord, sanitizeRecordForSave } from './record.js?v=20261221d';
 
 const DB_NAME = 'miraejium_counseling_db';
 const DB_VERSION = 1;
@@ -50,12 +50,19 @@ export function migrateSettings(parsed) {
     defaultFolderPath: normalizedPath,
   };
   let changed = false;
+  if (Number(parsed.settingsVersion || 0) < 4) {
+    // 자동완성 기본 방식은 로컬 AI(Ollama) 요약이다. 사용자가 규칙 방식을
+    // 직접 골라 저장한 경우(analyzerEngine: 'builtin')는 그대로 존중한다.
+    if (parsed.analyzerEngine === undefined) settings.analyzerEngine = 'ollama';
+    settings.settingsVersion = 4;
+    changed = true;
+  }
   if (Number(parsed.settingsVersion || 0) < 3) {
     // 연결 도우미 사용이 기본값이다. 기존 ainotePort·토큰은 그대로 유지하고,
     // 사용자가 직접 끈 경우(ainoteUseHelper: false)도 그대로 존중한다.
     if (parsed.ainoteUseHelper === undefined) settings.ainoteUseHelper = true;
     if (parsed.ainoteHelperPort === undefined) settings.ainoteHelperPort = 46589;
-    settings.settingsVersion = 3;
+    if (Number(settings.settingsVersion || 0) < 3) settings.settingsVersion = 3;
     changed = true;
   }
   if (Number(parsed.settingsVersion || 0) < 2) {

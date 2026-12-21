@@ -12,7 +12,7 @@
  * - 자동완성 문장의 끝말은 '~함.' 형태로 통일한다. 상담 주제는 명사구를 유지한다.
  */
 
-import { assertLocalServiceUrl } from './config.js?v=20261221c';
+import { assertLocalServiceUrl } from './config.js?v=20261221d';
 
 const STOP_WORDS = new Set([
   '그리고', '그러나', '하지만', '그래서', '또한', '대한', '관련', '대해', '통해', '위해',
@@ -469,8 +469,8 @@ function buildFallbackTopic(text, contextMeta) {
 
 /** 로컬 Ollama 프롬프트. topic/content/result만 요청하고 수퍼비전은 요청하지 않는다. */
 export function buildOllamaPrompt(rawText, contextMeta = {}) {
-  return `다음 상담 기록을 한국어 사회복지/상담기관 표준 '상담일지' 양식에 맞춰 JSON으로만 정리하세요.
-실명이나 민감정보를 새로 추측해 넣지 마세요.
+  return `다음 상담 기록을 한국어 사회복지/상담기관 표준 '상담일지' 양식에 맞춰 JSON으로만 요약하세요.
+원문을 그대로 옮기지 말고 핵심만 요약하세요. 실명이나 민감정보를 새로 추측해 넣지 마세요.
 
 [기본 정보]
 - 상담방법: ${contextMeta.method || '미지정'}
@@ -480,12 +480,14 @@ export function buildOllamaPrompt(rawText, contextMeta = {}) {
 [상담 원문]
 ${rawText}
 
-[정리 규칙]
+[요약 규칙]
 - 상담 주제(topic), 상담 내용(content), 상담 결과(result) 세 항목만 작성하세요. 수퍼비전은 작성자가 직접 기입하므로 만들지 마세요.
-- 상담 내용(content)에는 내담자가 말한 내용(호소·상태·요청)을 정리하세요.
-- 상담 결과(result)에는 상담자가 말한 내용(안내·권유·설명·약속·연계 등)을 정리하세요.
-- 원문에 화자 라벨(내담자:/대상자:/회원:/이용자:, 상담자:/담당자:/직원:)이 있으면 그 기준으로 나누세요.
-- 원문에 수퍼비전/비고 라벨 내용이 있으면 별도 항목을 만들지 말고 상담 내용(content)에 합치세요.
+- 원문 문장을 그대로 복사하지 말고, 핵심만 추려 짧게 요약하세요. 군말·반복·맞장구·인사말은 제외하세요.
+- 상담 내용(content)은 내담자가 말한 내용(호소·상태·요청)의 핵심을 3~6문장으로 요약하세요. 원문이 짧으면 그보다 적게 쓰세요.
+- 상담 결과(result)는 상담자가 말한 내용(안내·권유·설명·약속·연계 등)의 핵심을 2~5문장으로 요약하세요. 원문이 짧으면 그보다 적게 쓰세요.
+- 원문에 화자 라벨(내담자:/대상자:/회원:/이용자:, 상담자:/담당자:/직원:)이 있으면 그 기준으로 나누세요. 라벨이 없으면 호소·상태·요청은 상담 내용에, 안내·권유·설명·약속은 상담 결과에 넣으세요.
+- 숫자·날짜·시간·약속 내용은 원문 그대로 유지하세요.
+- 원문에 수퍼비전/비고 라벨 내용이 있으면 별도 항목을 만들지 말고 상담 내용(content)에 합쳐 요약하세요.
 - content와 result의 각 문장 끝말은 '~함.' 형태로 통일하세요. 예: "잠을 잘 못 잔다고 함.", "수면 위생을 안내함.", "다음 상담에서 경과를 확인하기로 함."
 - 상담 주제(topic)는 명사구로 쓰세요. 예: "수면 어려움 호소". 주제에는 '~함.'을 붙이지 마세요.
 - 원문에 없는 사실이나 평가를 새로 만들지 마세요.
@@ -493,32 +495,79 @@ ${rawText}
 반드시 아래 JSON 키만 사용하여 응답하세요:
 {
   "topic": "상담 주제 (명사구 한 줄)",
-  "content": "상담 내용 (내담자가 말한 내용, 각 문장 '~함.'으로 끝남)",
-  "result": "상담 결과 (상담자가 말한 내용, 각 문장 '~함.'으로 끝남)"
+  "content": "상담 내용 요약 (내담자가 말한 핵심 3~6문장, 각 문장 '~함.'으로 끝남)",
+  "result": "상담 결과 요약 (상담자가 말한 핵심 2~5문장, 각 문장 '~함.'으로 끝남)"
 }`;
 }
 
 /**
  * 내 PC 로컬 Ollama (localhost/127.0.0.1 전용) 연동 자동 일지 완성.
  * topic/content/result만 반환한다. 모델이 notes를 보내도 무시한다.
+ *
+ * options.useHelper가 켜져 있으면 연결 도우미(127.0.0.1:helperPort)의
+ * /ollama/api/generate 경로를 거쳐 전달한다. 브라우저가 Ollama 직접 접속을
+ * CORS로 막는 환경에서도 동작하기 위해서다. 도우미를 끄면 Ollama에 직접 연결한다.
  */
-export async function analyzeWithLocalOllama(rawText, contextMeta, ollamaUrl, modelName) {
+export async function analyzeWithLocalOllama(rawText, contextMeta, ollamaUrl, modelName, options = {}) {
   const parsed = assertLocalServiceUrl(ollamaUrl, 'Ollama');
   const prompt = buildOllamaPrompt(rawText, contextMeta);
+  const fetchImpl = options.fetchImpl || globalThis.fetch;
+  const useHelper = options.useHelper !== false;
+  const helperPort = Number(options.helperPort) || 46589;
+  const ollamaPort = Number(parsed.port) || 11434;
+  const url = useHelper
+    ? `http://127.0.0.1:${helperPort}/ollama/api/generate`
+    : `${parsed.origin}/api/generate`;
+  const headers = { 'Content-Type': 'application/json' };
+  if (useHelper) {
+    headers['X-Ainote-Helper'] = '1';
+    headers['X-Ollama-Upstream-Port'] = String(ollamaPort);
+  }
 
-  const resp = await fetch(`${parsed.origin}/api/generate`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({
-      model: modelName || 'qwen2.5:7b',
-      prompt,
-      format: 'json',
-      stream: false,
-    }),
-  });
+  const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
+  const timeoutMs = Number(options.timeoutMs) || 180000;
+  const timer = controller ? setTimeout(() => controller.abort(), timeoutMs) : null;
+  let resp;
+  try {
+    resp = await fetchImpl(url, {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({
+        model: modelName || 'qwen2.5:7b',
+        prompt,
+        format: 'json',
+        stream: false,
+        options: { temperature: 0.2 },
+      }),
+      ...(controller ? { signal: controller.signal } : {}),
+    });
+  } catch (err) {
+    const timedOut = err && err.name === 'AbortError';
+    const error = new Error(
+      timedOut
+        ? '로컬 AI(Ollama) 응답이 너무 오래 걸립니다. 모델이 처음 실행 중이면 잠시 뒤 다시 시도해 주세요.'
+        : useHelper
+          ? '연결 도우미 또는 로컬 AI(Ollama)에 연결하지 못했습니다. 도우미 프로그램과 Ollama가 실행 중인지 확인해 주세요.'
+          : '로컬 AI(Ollama)에 연결하지 못했습니다. Ollama가 실행 중인지 확인해 주세요.'
+    );
+    error.code = 'OLLAMA_UNREACHABLE';
+    throw error;
+  } finally {
+    if (timer) clearTimeout(timer);
+  }
 
   if (!resp.ok) {
-    throw new Error(`로컬 Ollama 오류 (${resp.status})`);
+    let message;
+    if (resp.status === 404) {
+      message = `로컬 AI 모델(${modelName || 'qwen2.5:7b'})을 찾을 수 없습니다. 명령 프롬프트에서 ollama pull ${modelName || 'qwen2.5:7b'} 를 실행해 모델을 받아 주세요.`;
+    } else if (resp.status === 502) {
+      message = '연결 도우미는 켜져 있지만 로컬 AI(Ollama)에 닿지 못했습니다. Ollama가 실행 중인지 확인해 주세요.';
+    } else {
+      message = `로컬 AI(Ollama) 오류 (${resp.status})`;
+    }
+    const error = new Error(message);
+    error.code = resp.status === 502 ? 'OLLAMA_UNREACHABLE' : 'OLLAMA_ERROR';
+    throw error;
   }
 
   const data = await resp.json();
@@ -526,10 +575,14 @@ export async function analyzeWithLocalOllama(rawText, contextMeta, ollamaUrl, mo
   try {
     obj = JSON.parse(data.response || '');
   } catch {
-    throw new Error('로컬 AI 응답을 해석하지 못했습니다. 원문을 일지에 넣지 않았으니 다시 시도하거나 직접 작성해 주세요.');
+    const error = new Error('로컬 AI 응답을 해석하지 못했습니다.');
+    error.code = 'OLLAMA_BAD_RESPONSE';
+    throw error;
   }
   if (!obj || typeof obj !== 'object' || Array.isArray(obj)) {
-    throw new Error('로컬 AI 응답 형식이 올바르지 않습니다.');
+    const error = new Error('로컬 AI 응답 형식이 올바르지 않습니다.');
+    error.code = 'OLLAMA_BAD_RESPONSE';
+    throw error;
   }
   const pick = (key) => (typeof obj[key] === 'string' ? obj[key].trim().slice(0, 20000) : '');
   return {
@@ -538,4 +591,35 @@ export async function analyzeWithLocalOllama(rawText, contextMeta, ollamaUrl, mo
     result: applyHamEndings(pick('result')),
     suggestedMeta: extractSuggestedMeta(rawText),
   };
+}
+
+/**
+ * 자동완성 실행. 기본은 로컬 AI(Ollama) 요약이고, 연결되지 않으면 규칙 방식으로
+ * 자동 대체하되 그 사실과 이유를 결과에 담아 화면에서 분명히 알린다(조용한 대체 금지).
+ * 사용자가 규칙 방식(builtin)을 직접 고른 경우 그대로 존중한다.
+ */
+export async function analyzeJournal(rawText, contextMeta, options = {}) {
+  const engine = options.engine === 'builtin' ? 'builtin' : 'ollama';
+  if (engine === 'builtin') {
+    return { ...analyzeLocallyBuiltIn(rawText, contextMeta), engineUsed: 'builtin', fallbackReason: '' };
+  }
+  try {
+    const result = await analyzeWithLocalOllama(
+      rawText,
+      contextMeta,
+      options.ollamaUrl,
+      options.ollamaModel,
+      options
+    );
+    if (!result.content && !result.result) {
+      throw Object.assign(new Error('로컬 AI 요약 결과가 비어 있습니다.'), { code: 'OLLAMA_BAD_RESPONSE' });
+    }
+    return { ...result, engineUsed: 'ollama', fallbackReason: '' };
+  } catch (err) {
+    return {
+      ...analyzeLocallyBuiltIn(rawText, contextMeta),
+      engineUsed: 'builtin',
+      fallbackReason: err.message,
+    };
+  }
 }
