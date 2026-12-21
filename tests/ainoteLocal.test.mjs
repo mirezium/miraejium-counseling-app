@@ -160,3 +160,62 @@ test('타임아웃과 인증 오류, 비정상 응답 처리', async () => {
   });
   await assert.rejects(() => noContentClient.getNoteContent('x'), /전사 텍스트가 없습니다/);
 });
+
+test('연결 도우미 경유: 도우미 포트로 요청하고 전용 헤더를 보냄', async () => {
+  const calls = [];
+  const client = createAinoteClient({
+    useHelper: true,
+    helperPort: 46589,
+    port: 46588,
+    fetchImpl: async (url, options) => {
+      calls.push({ url, options });
+      return jsonResponse({
+        code: 200,
+        data: { enabled: true, status: 'ok', service: 'open-model-note', capabilities: [] },
+      });
+    },
+  });
+  await client.checkHealth();
+  assert.equal(calls[0].url, 'http://127.0.0.1:46589/open-model-note/health');
+  assert.equal(calls[0].options.headers['X-Ainote-Helper'], '1');
+  assert.equal(calls[0].options.headers['X-Ainote-Upstream-Port'], '46588');
+  assert.equal(client.useHelper, true);
+});
+
+test('도우미 연결 실패 안내와 502(PC 앱 미연결) 구분', async () => {
+  const downClient = createAinoteClient({
+    useHelper: true,
+    fetchImpl: async () => {
+      throw new TypeError('Failed to fetch');
+    },
+  });
+  await assert.rejects(
+    () => downClient.checkHealth(),
+    /연결 도우미 프로그램\(ainote-helper\.exe\)이 실행 중인지.*AINOTE PC 앱이 실행 중이고/
+  );
+
+  const upstreamDownClient = createAinoteClient({
+    useHelper: true,
+    fetchImpl: async () => jsonResponse({ code: 502 }, { ok: false, status: 502 }),
+  });
+  await assert.rejects(
+    () => upstreamDownClient.checkHealth(),
+    /연결 도우미는 실행 중이지만 AINOTE PC 앱에 닿지 못했습니다/
+  );
+});
+
+test('직접 연결 선택 시 PC 앱 포트로 요청하고 도우미 헤더만 보냄', async () => {
+  let seen;
+  const client = createAinoteClient({
+    useHelper: false,
+    port: 46588,
+    fetchImpl: async (url, options) => {
+      seen = { url, options };
+      return jsonResponse({ code: 200, data: [] });
+    },
+  });
+  await client.listRecentNotes();
+  assert.ok(seen.url.startsWith('http://127.0.0.1:46588/open-model-note/fileList'));
+  assert.equal(seen.options.headers['X-Ainote-Helper'], '1');
+  assert.equal(seen.options.headers['X-Ainote-Upstream-Port'], undefined);
+});

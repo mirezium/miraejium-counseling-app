@@ -14,7 +14,7 @@ import {
   APP_LAST_UPDATED,
   FACILITY_POLICY,
   assertLocalServiceUrl,
-} from './config.js?v=20261221b';
+} from './config.js?v=20261221c';
 import {
   createEmptyRecord,
   sanitizeRecordForSave,
@@ -25,7 +25,7 @@ import {
   STATUS_LABELS,
   AUTO_GENERATED_KEYS,
   applyRecordEdit,
-} from './record.js?v=20261221b';
+} from './record.js?v=20261221c';
 import {
   loadSettings,
   saveSettings,
@@ -48,7 +48,7 @@ import {
   clearMemoryLists,
   applySharedPcMode,
   draftBelongsTo,
-} from './storage.js?v=20261221b';
+} from './storage.js?v=20261221c';
 import {
   extractFolderId,
   isDriveAuthenticated,
@@ -60,28 +60,29 @@ import {
   saveCounselingLogToDrive,
   syncClientsWithDrive,
   fetchClientsFromDrive,
-} from './googleDrive.js?v=20261221b';
+} from './googleDrive.js?v=20261221c';
 import {
   transcribeWithBrowserWhisper,
   transcribeWithLocalServer,
-} from './audioTranscriber.js?v=20261221b';
+} from './audioTranscriber.js?v=20261221c';
 import {
   maskSensitiveInfo,
   countMaskingChanges,
   analyzeLocallyBuiltIn,
   analyzeWithLocalOllama,
-} from './journalAnalyzer.js?v=20261221b';
-import { downloadWordDocument } from './printTemplate.js?v=20261221b';
+} from './journalAnalyzer.js?v=20261221c';
+import { downloadWordDocument } from './printTemplate.js?v=20261221c';
 import {
   isDocxFile,
   extractDocxText,
   cleanTranscriptText,
-} from './transcriptImport.js?v=20261221b';
+} from './transcriptImport.js?v=20261221c';
 import {
   createAinoteClient,
   normalizeAinotePort,
   DEFAULT_AINOTE_PORT,
-} from './ainoteLocal.js?v=20261221b';
+  DEFAULT_HELPER_PORT,
+} from './ainoteLocal.js?v=20261221c';
 
 const el = (id) => document.getElementById(id);
 
@@ -513,6 +514,8 @@ async function handleLocalSourceFile(file) {
 function getAinoteClient() {
   return createAinoteClient({
     port: state.settings.ainotePort ?? DEFAULT_AINOTE_PORT,
+    useHelper: state.settings.ainoteUseHelper !== false,
+    helperPort: state.settings.ainoteHelperPort ?? DEFAULT_HELPER_PORT,
     token: state.settings.ainoteToken || '',
   });
 }
@@ -530,7 +533,7 @@ async function refreshAinoteNotes() {
   const epoch = state.sessionEpoch;
   const listEl = el('ainoteNoteList');
   const statusEl = el('ainoteStatusText');
-  listEl.innerHTML = '<p class="empty-state">AINOTE PC 앱에 연결하는 중...</p>';
+  listEl.innerHTML = '<p class="empty-state">연결 도우미와 AINOTE PC 앱에 연결하는 중...</p>';
   statusEl.textContent = '최근 노트 목록을 불러오는 중...';
   try {
     const client = getAinoteClient();
@@ -572,7 +575,7 @@ async function refreshAinoteNotes() {
     errP.className = 'empty-state';
     errP.textContent = err.message;
     listEl.appendChild(errP);
-    statusEl.textContent = 'AINOTE PC 앱에 연결하지 못했습니다.';
+    statusEl.textContent = '연결하지 못했습니다. 아래 안내를 확인해 주세요.';
   }
 }
 
@@ -1383,6 +1386,8 @@ function openSettingsModal() {
   el('settingLocalWhisperUrl').value = s.localWhisperUrl || '';
   el('settingOllamaUrl').value = s.ollamaUrl || '';
   el('settingOllamaModel').value = s.ollamaModel || '';
+  el('settingAinoteUseHelper').checked = s.ainoteUseHelper !== false;
+  el('settingAinoteHelperPort').value = s.ainoteHelperPort ?? DEFAULT_HELPER_PORT;
   el('settingAinotePort').value = s.ainotePort ?? DEFAULT_AINOTE_PORT;
   // 토큰은 저장돼 있어도 화면에 다시 표시하지 않는다.
   el('settingAinoteToken').value = '';
@@ -1401,10 +1406,16 @@ function saveSettingsFromModal() {
   }
   const previous = state.settings;
   let ainotePort;
+  let ainoteHelperPort;
   try {
     assertLocalServiceUrl(el('settingLocalWhisperUrl').value.trim() || 'http://127.0.0.1:8000/transcribe', '로컬 Whisper 서버');
     assertLocalServiceUrl(el('settingOllamaUrl').value.trim() || 'http://127.0.0.1:11434', 'Ollama');
     ainotePort = normalizeAinotePort(el('settingAinotePort').value.trim());
+    ainoteHelperPort = normalizeAinotePort(
+      el('settingAinoteHelperPort').value.trim(),
+      DEFAULT_HELPER_PORT,
+      '연결 도우미 포트'
+    );
   } catch (err) {
     showToast(err.message, 'error');
     return;
@@ -1422,10 +1433,12 @@ function saveSettingsFromModal() {
     localWhisperUrl: el('settingLocalWhisperUrl').value.trim() || 'http://127.0.0.1:8000/transcribe',
     ollamaUrl: el('settingOllamaUrl').value.trim() || 'http://127.0.0.1:11434',
     ollamaModel: el('settingOllamaModel').value.trim() || 'qwen2.5:7b',
+    ainoteUseHelper: el('settingAinoteUseHelper').checked,
+    ainoteHelperPort,
     ainotePort,
     ainoteToken,
     sharedPcMode: el('settingSharedPcMode').checked,
-    settingsVersion: 2,
+    settingsVersion: 3,
     sharedPcModeNoticePending: false,
   };
   state.resolvedDefaultFolder = null;

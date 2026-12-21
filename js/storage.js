@@ -1,5 +1,5 @@
-import { DEFAULT_SETTINGS } from './config.js?v=20261221b';
-import { normalizeClientList, normalizeRecord, sanitizeRecordForSave } from './record.js?v=20261221b';
+import { DEFAULT_SETTINGS } from './config.js?v=20261221c';
+import { normalizeClientList, normalizeRecord, sanitizeRecordForSave } from './record.js?v=20261221c';
 
 const DB_NAME = 'miraejium_counseling_db';
 const DB_VERSION = 1;
@@ -50,8 +50,15 @@ export function migrateSettings(parsed) {
     defaultFolderPath: normalizedPath,
   };
   let changed = false;
+  if (Number(parsed.settingsVersion || 0) < 3) {
+    // 연결 도우미 사용이 기본값이다. 기존 ainotePort·토큰은 그대로 유지하고,
+    // 사용자가 직접 끈 경우(ainoteUseHelper: false)도 그대로 존중한다.
+    if (parsed.ainoteUseHelper === undefined) settings.ainoteUseHelper = true;
+    if (parsed.ainoteHelperPort === undefined) settings.ainoteHelperPort = 46589;
+    settings.settingsVersion = 3;
+    changed = true;
+  }
   if (Number(parsed.settingsVersion || 0) < 2) {
-    settings.settingsVersion = 2;
     changed = true;
     if (parsed.sharedPcMode === false) {
       settings.sharedPcMode = true;

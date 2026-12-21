@@ -12,7 +12,7 @@
  * - 자동완성 문장의 끝말은 '~함.' 형태로 통일한다. 상담 주제는 명사구를 유지한다.
  */
 
-import { assertLocalServiceUrl } from './config.js?v=20261221b';
+import { assertLocalServiceUrl } from './config.js?v=20261221c';
 
 const STOP_WORDS = new Set([
   '그리고', '그러나', '하지만', '그래서', '또한', '대한', '관련', '대해', '통해', '위해',

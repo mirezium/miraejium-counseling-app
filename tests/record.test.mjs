@@ -257,7 +257,21 @@ test('구 설정 마이그레이션: 공용 PC 모드 상향과 1회 안내', ()
   assert.equal(legacy.settings.sharedPcModeNoticePending, true);
   const acked = migrateSettings({ sharedPcMode: false, settingsVersion: 2 });
   assert.equal(acked.settings.sharedPcMode, false);
-  assert.equal(acked.changed, false);
+  // 버전 3 마이그레이션으로 연결 도우미 기본값이 채워진다.
+  assert.equal(acked.settings.ainoteUseHelper, true);
+  assert.equal(acked.settings.ainoteHelperPort, 46589);
+  assert.equal(acked.settings.settingsVersion, 3);
+  assert.equal(acked.changed, true);
+  // 기존 AINOTE 포트·토큰과 직접 연결 선택은 그대로 유지된다.
+  const direct = migrateSettings({
+    settingsVersion: 2,
+    ainoteUseHelper: false,
+    ainotePort: 47000,
+    ainoteToken: '가상토큰',
+  });
+  assert.equal(direct.settings.ainoteUseHelper, false);
+  assert.equal(direct.settings.ainotePort, 47000);
+  assert.equal(direct.settings.ainoteToken, '가상토큰');
 });
 
 test('임시저장은 작성 계정으로 로그인했을 때만 복원된다', () => {
