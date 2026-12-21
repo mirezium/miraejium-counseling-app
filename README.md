@@ -129,3 +129,4 @@ node --test tests/record.test.mjs tests/static.test.mjs tests/transcriptImport.t
 - [ ] `node --test tests/*.mjs` 통과 확인
 
 <!-- 배포 재실행 기록: 2026-12-21, 버전 2026.12.21.2 Pages 배포 지연으로 재촉발 -->
+<!-- 배포 재실행 기록: 2026-12-21, 버전 2026.12.21.7 Pages 배포 지연으로 재촉발 -->
