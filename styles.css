@@ -1225,3 +1225,24 @@ input, select, textarea { font-size: 16px; }
   border-top: 1px solid var(--border);
   box-shadow: 0 -6px 12px rgba(15, 23, 42, 0.08);
 }
+
+/* AINOTE 가져오기 안내 */
+.ainote-guide {
+  margin-top: 10px;
+  font-size: 13px;
+  color: var(--text-muted);
+}
+.ainote-guide summary {
+  cursor: pointer;
+  font-weight: 600;
+  color: var(--text, inherit);
+  padding: 6px 0;
+}
+.ainote-guide ol {
+  margin: 6px 0 6px 18px;
+  padding: 0;
+  line-height: 1.6;
+}
+.ainote-guide li {
+  margin-bottom: 6px;
+}

@@ -4,8 +4,8 @@
 
 export const ALLOWED_EMAIL_DOMAIN = 'mirezium.com';
 
-export const APP_VERSION = '2026.12.19.2';
-export const APP_LAST_UPDATED = '2026-12-19';
+export const APP_VERSION = '2026.12.21.1';
+export const APP_LAST_UPDATED = '2026-12-21';
 
 /**
  * 시설 정책 값은 이 한곳에서만 채운다. 비워 두면 화면에는
@@ -50,6 +50,7 @@ export const TEXT_EXTENSIONS = [
   '.txt',
   '.md',
   '.csv',
+  '.docx', // AINOTE 등에서 내보낸 Word 전사 파일 (브라우저 안에서 텍스트 추출)
 ];
 
 /**

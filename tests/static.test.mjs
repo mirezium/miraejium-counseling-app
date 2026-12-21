@@ -138,3 +138,18 @@ test('수퍼비전은 작성자 직접 기입 안내가 있고 자동완성이 �
   assert.ok(app.includes("for (const key of ['topic', 'content', 'result'])"));
   assert.ok(!app.includes("['topic', 'content', 'result', 'notes']"));
 });
+
+test('AINOTE 가져오기: docx 허용과 안내·경고 문구', () => {
+  assert.ok(html.includes('.docx'));
+  assert.ok(html.includes('AINOTE Air 2에서 가져오는 방법'));
+  assert.ok(html.includes('자동 동기화와 온라인 전사는 꺼'));
+  assert.ok(html.includes('iFLYTEK 클라우드를 거칩니다'));
+  assert.ok(html.includes('파일명에는 대상자 실명을 넣지 마세요'));
+  assert.ok(html.includes('id="sourceImportHint"'));
+});
+
+test('전사 파일 불러오기는 외부 전송 경로를 만들지 않음', () => {
+  const importer = read('js/transcriptImport.js');
+  assert.ok(!/fetch\(|XMLHttpRequest|WebSocket|sendBeacon/.test(importer));
+  assert.ok(importer.includes('DecompressionStream'));
+});

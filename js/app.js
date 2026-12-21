@@ -4,6 +4,7 @@ import {
   COUNSELING_METHODS,
   COUNSELING_TYPES,
   AUDIO_EXTENSIONS,
+  TEXT_EXTENSIONS,
   buildHalfHourSlots,
   getTodayIsoDate,
   formatKoreanDate,
@@ -13,7 +14,7 @@ import {
   APP_LAST_UPDATED,
   FACILITY_POLICY,
   assertLocalServiceUrl,
-} from './config.js?v=20261219e';
+} from './config.js?v=20261221a';
 import {
   createEmptyRecord,
   sanitizeRecordForSave,
@@ -24,7 +25,7 @@ import {
   STATUS_LABELS,
   AUTO_GENERATED_KEYS,
   applyRecordEdit,
-} from './record.js?v=20261219e';
+} from './record.js?v=20261221a';
 import {
   loadSettings,
   saveSettings,
@@ -47,7 +48,7 @@ import {
   clearMemoryLists,
   applySharedPcMode,
   draftBelongsTo,
-} from './storage.js?v=20261219e';
+} from './storage.js?v=20261221a';
 import {
   extractFolderId,
   isDriveAuthenticated,
@@ -59,18 +60,23 @@ import {
   saveCounselingLogToDrive,
   syncClientsWithDrive,
   fetchClientsFromDrive,
-} from './googleDrive.js?v=20261219e';
+} from './googleDrive.js?v=20261221a';
 import {
   transcribeWithBrowserWhisper,
   transcribeWithLocalServer,
-} from './audioTranscriber.js?v=20261219e';
+} from './audioTranscriber.js?v=20261221a';
 import {
   maskSensitiveInfo,
   countMaskingChanges,
   analyzeLocallyBuiltIn,
   analyzeWithLocalOllama,
-} from './journalAnalyzer.js?v=20261219e';
-import { downloadWordDocument } from './printTemplate.js?v=20261219e';
+} from './journalAnalyzer.js?v=20261221a';
+import { downloadWordDocument } from './printTemplate.js?v=20261221a';
+import {
+  isDocxFile,
+  extractDocxText,
+  cleanTranscriptText,
+} from './transcriptImport.js?v=20261221a';
 
 const el = (id) => document.getElementById(id);
 
@@ -378,6 +384,7 @@ function adoptLoadedRecord(record, saveStateText, { dirty = false } = {}) {
   el('btnUndoMask').classList.add('hidden');
   el('maskPreviewText').textContent = '';
   el('analyzeStatusText').textContent = '';
+  el('sourceImportHint').textContent = '';
   el('chkRecordingConsent').checked = false;
   el('fieldTemplateSelect').value = '';
   syncFormFromRecord();
@@ -419,6 +426,32 @@ function clearLoadedAudio() {
   el('sttProgressWrap').classList.add('hidden');
 }
 
+/**
+ * 불러온 전사 텍스트를 원문 칸에 반영한다.
+ * 시간 표시는 제거하고, 번호 화자 표시(화자 1 등)는 누가 내담자/상담자인지
+ * 단정하지 않은 채 안내만 띄운다.
+ */
+function applyImportedTranscript(rawText, fileName) {
+  const cleaned = cleanTranscriptText(rawText);
+  clearLoadedAudio();
+  state.record.sourceFileName = fileName;
+  state.record.rawSourceText = cleaned.text;
+  el('loadedSourceName').textContent = fileName;
+  el('rawTranscriptInput').value = cleaned.text;
+  const hints = [];
+  if (cleaned.removedTimestampCount > 0) {
+    hints.push(`전사문의 시간 표시 ${cleaned.removedTimestampCount}건을 정리했습니다.`);
+  }
+  if (cleaned.hasNumberedSpeakers) {
+    hints.push(
+      '화자 표시가 번호(화자 1 등)로 되어 있습니다. 원문에서 화자 표시를 내담자:/상담자:로 바꾸면 상담 내용과 상담 결과가 더 정확히 나뉩니다.'
+    );
+  }
+  el('sourceImportHint').textContent = hints.join(' ');
+  markDirty({ autoField: true });
+  return cleaned;
+}
+
 async function handleLocalSourceFile(file) {
   if (!file) return;
   const epoch = state.sessionEpoch;
@@ -435,19 +468,36 @@ async function handleLocalSourceFile(file) {
 
   if (isAudio) {
     setLoadedAudio(file, file.name);
+    el('sourceImportHint').textContent = '';
     showToast('녹음 파일을 불러왔습니다. [음성 → 텍스트 변환]을 눌러 주세요.', 'success');
     return;
   }
 
-  const text = await file.text();
-  if (epoch !== state.sessionEpoch) return;
-  clearLoadedAudio();
-  state.record.sourceFileName = file.name;
-  state.record.rawSourceText = text;
-  el('loadedSourceName').textContent = file.name;
-  el('rawTranscriptInput').value = text;
-  markDirty({ autoField: true });
-  showToast('텍스트 파일을 불러왔습니다. [일지 자동 완성]을 눌러 주세요.', 'success');
+  const isDocx = isDocxFile(file.name, file.type);
+  if (!isDocx && !TEXT_EXTENSIONS.some((ext) => lower.endsWith(ext))) {
+    showToast(
+      '지원하지 않는 파일 형식입니다. 녹음 파일이나 텍스트(.txt, .md), Word 전사 파일(.docx)을 불러와 주세요. 기존 원문은 그대로 두었습니다.',
+      'error'
+    );
+    return;
+  }
+
+  try {
+    const text = isDocx
+      ? await extractDocxText(await file.arrayBuffer())
+      : await file.text();
+    if (epoch !== state.sessionEpoch) return;
+    if (!text.trim()) {
+      showToast('파일에서 읽을 수 있는 텍스트가 없습니다. 기존 원문은 그대로 두었습니다.', 'error');
+      return;
+    }
+    applyImportedTranscript(text, file.name);
+    showToast('전사 파일을 불러왔습니다. [일지 자동 완성]을 눌러 주세요.', 'success');
+  } catch (err) {
+    if (epoch !== state.sessionEpoch) return;
+    // 실패해도 기존 원문·녹음은 지우지 않는다.
+    showToast(`파일 불러오기 실패: ${err.message} 기존 원문은 그대로 두었습니다.`, 'error');
+  }
 }
 
 async function startMicRecording() {
@@ -959,13 +1009,8 @@ async function loadSelectedDriveFile(file, buttonEl) {
       ) {
         return;
       }
-      clearLoadedAudio();
-      state.record.sourceFileName = downloaded.fileName;
-      state.record.rawSourceText = downloaded.text;
-      el('loadedSourceName').textContent = downloaded.fileName;
-      el('rawTranscriptInput').value = downloaded.text;
-      markDirty({ autoField: true });
-      showToast('드라이브에서 텍스트 파일을 불러왔습니다. [일지 자동 완성]을 눌러 주세요.', 'success');
+      applyImportedTranscript(downloaded.text, downloaded.fileName);
+      showToast('드라이브에서 전사 파일을 불러왔습니다. [일지 자동 완성]을 눌러 주세요.', 'success');
     }
   } catch (err) {
     showToast(`파일 불러오기 실패: ${err.message}`, 'error');

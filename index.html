@@ -10,7 +10,7 @@
   <title>상담일지앱 - 미래지움</title>
   <meta name="description" content="미래지움 직원 전용 상담일지 작성 도구" />
   <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Crect width='16' height='16' fill='%232f6f4f'/%3E%3C/svg%3E" />
-  <link rel="stylesheet" href="./styles.css?v=20261219e" />
+  <link rel="stylesheet" href="./styles.css?v=20261221a" />
   <script src="https://accounts.google.com/gsi/client" async defer></script>
 </head>
 <body>
@@ -48,7 +48,7 @@
           개인정보·데이터 흐름 안내
         </button>
       </div>
-      <p class="helper-text">연동 설정 변경은 로그인 후에만 할 수 있습니다. <span id="loginSupportText">접속이 안 되면 시설 관리자에게 문의하세요.</span> · <span id="appVersionLabel">버전 2026.12.19</span></p>
+      <p class="helper-text">연동 설정 변경은 로그인 후에만 할 수 있습니다. <span id="loginSupportText">접속이 안 되면 시설 관리자에게 문의하세요.</span> · <span id="appVersionLabel">버전 2026.12.21.1</span></p>
     </div>
   </section>
 
@@ -107,7 +107,7 @@
               <span class="source-icon">📁</span>
               <span>
                 <strong>시설 구글 드라이브에서 불러오기</strong>
-                <small>드라이브에 저장된 녹음·텍스트 파일 선택</small>
+                <small>드라이브에 저장된 녹음·전사 파일(.txt, .docx) 선택</small>
               </span>
             </button>
 
@@ -115,16 +115,26 @@
               <span class="source-icon">🎙️</span>
               <span>
                 <strong>내 PC 파일 불러오기</strong>
-                <small>녹음(m4a, mp3, wav, webm) / 텍스트(.txt, .md)</small>
+                <small>녹음(m4a, mp3, wav, webm) / 전사 텍스트(.txt, .md, .docx)</small>
               </span>
               <input
                 id="localSourceInput"
                 type="file"
-                accept="audio/*,.m4a,.mp3,.wav,.webm,.ogg,.aac,.txt,.md"
+                accept="audio/*,.m4a,.mp3,.wav,.webm,.ogg,.aac,.txt,.md,.docx,application/vnd.openxmlformats-officedocument.wordprocessingml.document"
                 hidden
               />
             </label>
           </div>
+
+          <details class="ainote-guide">
+            <summary>AINOTE Air 2에서 가져오는 방법</summary>
+            <ol>
+              <li><strong>녹음 파일 방식 (외부 전송 없음):</strong> AINOTE에서는 녹음만 하고 자동 동기화와 온라인 전사는 꺼 두세요. 녹음 파일(MP3)을 USB나 앱으로 컴퓨터에 옮겨 위에서 불러오면, 전사는 이 기기 안에서만 이뤄집니다.</li>
+              <li><strong>전사 텍스트 방식:</strong> AINOTE에서 전사한 내용을 Word(.docx)나 TXT로 내보내 불러오세요. 시간 표시는 자동으로 정리됩니다. 화자 표시가 번호(화자 1 등)로 되어 있으면 원문에서 내담자:/상담자:로 바꾸면 더 정확히 나뉩니다.</li>
+            </ol>
+            <p class="helper-text"><strong>주의:</strong> 전사 텍스트 방식은 전사 과정에서 녹음이 iFLYTEK 클라우드를 거칩니다. 시설 개인정보 기준과 내담자 동의를 먼저 확인하세요. 파일명에는 대상자 실명을 넣지 마세요.</p>
+          </details>
+          <p id="sourceImportHint" class="helper-text" aria-live="polite"></p>
 
           <!-- 실시간 녹음 보조 바 -->
           <label class="checkbox-inline consent-row">
@@ -591,6 +601,6 @@
   <div id="toastContainer" class="toast-container no-print" aria-live="polite"></div>
 
   <noscript><p class="noscript-msg">이 앱은 JavaScript가 필요합니다. 브라우저에서 JavaScript를 허용해 주세요.</p></noscript>
-  <script type="module" src="./js/app.js?v=20261219e"></script>
+  <script type="module" src="./js/app.js?v=20261221a"></script>
 </body>
 </html>
