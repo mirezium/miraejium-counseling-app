@@ -10,7 +10,7 @@
   <title>상담일지앱 - 미래지움</title>
   <meta name="description" content="미래지움 직원 전용 상담일지 작성 도구" />
   <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Crect width='16' height='16' fill='%232f6f4f'/%3E%3C/svg%3E" />
-  <link rel="stylesheet" href="./styles.css?v=20261221e" />
+  <link rel="stylesheet" href="./styles.css?v=20261221f" />
   <script src="https://accounts.google.com/gsi/client" async defer></script>
 </head>
 <body>
@@ -48,7 +48,7 @@
           개인정보·데이터 흐름 안내
         </button>
       </div>
-      <p class="helper-text">연동 설정 변경은 로그인 후에만 할 수 있습니다. <span id="loginSupportText">접속이 안 되면 시설 관리자에게 문의하세요.</span> · <span id="appVersionLabel">버전 2026.12.21.5</span></p>
+      <p class="helper-text">연동 설정 변경은 로그인 후에만 할 수 있습니다. <span id="loginSupportText">접속이 안 되면 시설 관리자에게 문의하세요.</span> · <span id="appVersionLabel">버전 2026.12.21.6</span></p>
     </div>
   </section>
 
@@ -88,8 +88,14 @@
       </span>
     </div>
 
+    <!-- 상단 탭: 일지 작성 / 완성된 일지 목록 (로그인 후에만 목록 접근) -->
+    <nav class="main-tabs no-print" role="tablist" aria-label="상담일지앱 화면 전환">
+      <button id="tabWriteBtn" class="main-tab-btn active" type="button" role="tab" aria-selected="true" aria-controls="writeView">일지 작성</button>
+      <button id="tabListBtn" class="main-tab-btn" type="button" role="tab" aria-selected="false" aria-controls="listView">완성된 일지 목록</button>
+    </nav>
+
     <!-- 메인 2단 작업 영역 -->
-    <main class="workspace">
+    <main id="writeView" class="workspace" role="tabpanel" aria-labelledby="tabWriteBtn">
       <!-- 좌측: 입력 / 불러오기 / 자동완성 컨트롤 -->
       <section class="editor-panel no-print" aria-label="상담일지 작성 도구">
         <!-- 1. 저장소 및 일지 목록 바 -->
@@ -443,7 +449,70 @@
         </div>
       </section>
     </main>
+
+    <!-- 완성된 일지 목록 탭 -->
+    <section id="listView" class="list-view hidden no-print" role="tabpanel" aria-labelledby="tabListBtn">
+      <div class="card">
+        <div class="card-header-row">
+          <h2>완성된 일지 목록</h2>
+          <button id="btnRefreshLogList" class="btn btn-outline btn-sm" type="button">새로고침</button>
+        </div>
+        <p class="helper-text">드라이브 상담일지 연도 폴더와 이 기기 로컬 저장 일지를 합쳐 보여줍니다. 목록에는 상담 내용 본문을 표시하지 않으며, 대상자는 가명 코드(없으면 가린 이름)로 표시합니다.</p>
+
+        <div class="log-filter-row">
+          <label class="log-filter-field">연도
+            <select id="logYearFilter" aria-label="연도 선택"><option value="">전체 연도</option></select>
+          </label>
+          <label class="log-filter-field">월
+            <select id="logMonthFilter" aria-label="월 선택">
+              <option value="">전체 월</option>
+              <option value="01">1월</option><option value="02">2월</option><option value="03">3월</option>
+              <option value="04">4월</option><option value="05">5월</option><option value="06">6월</option>
+              <option value="07">7월</option><option value="08">8월</option><option value="09">9월</option>
+              <option value="10">10월</option><option value="11">11월</option><option value="12">12월</option>
+            </select>
+          </label>
+          <label class="log-filter-field grow">대상자 검색
+            <input id="logClientSearch" type="search" placeholder="가명 코드 또는 이름" autocomplete="off" />
+          </label>
+          <label class="log-filter-field grow">주제 검색
+            <input id="logTopicSearch" type="search" placeholder="상담 주제" autocomplete="off" />
+          </label>
+        </div>
+
+        <div class="log-list-toolbar">
+          <div class="btn-group">
+            <button id="btnSelectAllLogs" class="btn btn-outline btn-sm" type="button">전체 선택</button>
+            <button id="btnClearLogSelection" class="btn btn-outline btn-sm" type="button">선택 해제</button>
+          </div>
+          <span id="logSelectionCount" class="helper-badge" aria-live="polite">선택 0건</span>
+          <button id="btnPrintSelectedLogs" class="btn btn-dark btn-sm" type="button">선택한 일지 인쇄</button>
+        </div>
+        <p id="logListStatus" class="helper-text" aria-live="polite"></p>
+
+        <div class="log-table-wrap">
+          <table class="log-table">
+            <thead>
+              <tr>
+                <th scope="col"><span class="visually-hidden">선택</span></th>
+                <th scope="col">상담일자</th>
+                <th scope="col">대상자</th>
+                <th scope="col">상담 주제</th>
+                <th scope="col">상담자</th>
+                <th scope="col">저장 위치</th>
+                <th scope="col"><span class="visually-hidden">열기</span></th>
+              </tr>
+            </thead>
+            <tbody id="logListBody"></tbody>
+          </table>
+          <p id="logListEmpty" class="empty-state hidden">조건에 맞는 완성된 일지가 없습니다.</p>
+        </div>
+      </div>
+    </section>
   </div>
+
+  <!-- 일괄 인쇄 전용 영역 (화면에는 보이지 않고 인쇄 때만 출력, 인쇄 후 비움) -->
+  <div id="batchPrintArea" class="batch-print-area" aria-hidden="true"></div>
 
   <!-- 모달 1: 시설 구글 드라이브 파일 탐색기 (녹음 / 텍스트 / 저장된 일지 불러오기) -->
   <dialog id="driveBrowserModal" class="app-modal" aria-labelledby="driveBrowserTitle">
@@ -650,6 +719,6 @@
   <div id="toastContainer" class="toast-container no-print" aria-live="polite"></div>
 
   <noscript><p class="noscript-msg">이 앱은 JavaScript가 필요합니다. 브라우저에서 JavaScript를 허용해 주세요.</p></noscript>
-  <script type="module" src="./js/app.js?v=20261221e"></script>
+  <script type="module" src="./js/app.js?v=20261221f"></script>
 </body>
 </html>
