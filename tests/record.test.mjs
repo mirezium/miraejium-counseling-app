@@ -260,7 +260,8 @@ test('구 설정 마이그레이션: 공용 PC 모드 상향과 1회 안내', ()
   // 버전 3 마이그레이션으로 연결 도우미 기본값이 채워진다.
   assert.equal(acked.settings.ainoteUseHelper, true);
   assert.equal(acked.settings.ainoteHelperPort, 46589);
-  assert.equal(acked.settings.settingsVersion, 3);
+  assert.equal(acked.settings.settingsVersion, 4);
+  assert.equal(acked.settings.analyzerEngine, 'ollama');
   assert.equal(acked.changed, true);
   // 기존 AINOTE 포트·토큰과 직접 연결 선택은 그대로 유지된다.
   const direct = migrateSettings({

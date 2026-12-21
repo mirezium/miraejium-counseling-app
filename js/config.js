@@ -4,7 +4,7 @@
 
 export const ALLOWED_EMAIL_DOMAIN = 'mirezium.com';
 
-export const APP_VERSION = '2026.12.21.3';
+export const APP_VERSION = '2026.12.21.4';
 export const APP_LAST_UPDATED = '2026-12-21';
 
 /**
@@ -108,12 +108,13 @@ export const DEFAULT_SETTINGS = {
   localWhisperUrl: 'http://127.0.0.1:8000/transcribe',
   ollamaUrl: 'http://127.0.0.1:11434',
   ollamaModel: 'qwen2.5:7b',
+  analyzerEngine: 'ollama', // 자동완성 기본: 로컬 AI 요약 (연결 안 되면 규칙 방식 대체+안내)
   ainoteUseHelper: true, // 기본: 연결 도우미 경유 (CORS 차단 우회, 같은 컴퓨터 전용)
   ainoteHelperPort: 46589, // 연결 도우미 포트 (127.0.0.1 전용)
   ainotePort: 46588, // AINOTE PC 앱 로컬 API 포트 (127.0.0.1 전용)
   ainoteToken: '', // 선택 사항. 화면에 다시 표시하지 않는다.
   sharedPcMode: true, // 공용 PC 기본값: 로컬 영구 저장 안 함, 로그아웃/유휴 시 초기화
-  settingsVersion: 3,
+  settingsVersion: 4,
   sharedPcModeNoticePending: false,
 };
 

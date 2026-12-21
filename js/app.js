@@ -14,7 +14,7 @@ import {
   APP_LAST_UPDATED,
   FACILITY_POLICY,
   assertLocalServiceUrl,
-} from './config.js?v=20261221c';
+} from './config.js?v=20261221d';
 import {
   createEmptyRecord,
   sanitizeRecordForSave,
@@ -25,7 +25,7 @@ import {
   STATUS_LABELS,
   AUTO_GENERATED_KEYS,
   applyRecordEdit,
-} from './record.js?v=20261221c';
+} from './record.js?v=20261221d';
 import {
   loadSettings,
   saveSettings,
@@ -48,7 +48,7 @@ import {
   clearMemoryLists,
   applySharedPcMode,
   draftBelongsTo,
-} from './storage.js?v=20261221c';
+} from './storage.js?v=20261221d';
 import {
   extractFolderId,
   isDriveAuthenticated,
@@ -60,29 +60,28 @@ import {
   saveCounselingLogToDrive,
   syncClientsWithDrive,
   fetchClientsFromDrive,
-} from './googleDrive.js?v=20261221c';
+} from './googleDrive.js?v=20261221d';
 import {
   transcribeWithBrowserWhisper,
   transcribeWithLocalServer,
-} from './audioTranscriber.js?v=20261221c';
+} from './audioTranscriber.js?v=20261221d';
 import {
   maskSensitiveInfo,
   countMaskingChanges,
-  analyzeLocallyBuiltIn,
-  analyzeWithLocalOllama,
-} from './journalAnalyzer.js?v=20261221c';
-import { downloadWordDocument } from './printTemplate.js?v=20261221c';
+  analyzeJournal,
+} from './journalAnalyzer.js?v=20261221d';
+import { downloadWordDocument } from './printTemplate.js?v=20261221d';
 import {
   isDocxFile,
   extractDocxText,
   cleanTranscriptText,
-} from './transcriptImport.js?v=20261221c';
+} from './transcriptImport.js?v=20261221d';
 import {
   createAinoteClient,
   normalizeAinotePort,
   DEFAULT_AINOTE_PORT,
   DEFAULT_HELPER_PORT,
-} from './ainoteLocal.js?v=20261221c';
+} from './ainoteLocal.js?v=20261221d';
 
 const el = (id) => document.getElementById(id);
 
@@ -790,7 +789,10 @@ async function runAutoFillJournal() {
   const btn = el('btnAutoFillJournal');
   const statusEl = el('analyzeStatusText');
   btn.disabled = true;
-  statusEl.textContent = '외부 전송 없이 로컬에서 상담일지 항목을 정리하는 중...';
+  statusEl.textContent =
+    engine === 'ollama'
+      ? '이 PC의 로컬 AI(Ollama)가 전사를 요약하는 중입니다. 처음 실행이면 1분 이상 걸릴 수 있습니다...'
+      : '외부 전송 없이 로컬에서 상담일지 항목을 정리하는 중...';
 
   const contextMeta = {
     method: getEffectiveMethod(),
@@ -799,15 +801,13 @@ async function runAutoFillJournal() {
   };
 
   try {
-    const result =
-      engine === 'ollama'
-        ? await analyzeWithLocalOllama(
-            preparedText,
-            contextMeta,
-            state.settings.ollamaUrl,
-            state.settings.ollamaModel
-          )
-        : analyzeLocallyBuiltIn(preparedText, contextMeta);
+    const result = await analyzeJournal(preparedText, contextMeta, {
+      engine,
+      ollamaUrl: state.settings.ollamaUrl,
+      ollamaModel: state.settings.ollamaModel,
+      useHelper: state.settings.ainoteUseHelper !== false,
+      helperPort: state.settings.ainoteHelperPort ?? DEFAULT_HELPER_PORT,
+    });
 
     if (epoch !== state.sessionEpoch) return;
     if (!result.content && !result.topic) {
@@ -827,9 +827,20 @@ async function runAutoFillJournal() {
 
     syncFormFromRecord();
     markDirty();
-    statusEl.textContent =
-      '자동정리가 끝났습니다. 상담 내용(내담자)·상담 결과(상담자) 구분과 끝말(~함.)을 확인하고, 수퍼비전은 직접 기입한 뒤 [자동정리 내용 확인함]을 눌러 주세요.';
-    showToast('상담일지가 자동정리되었습니다. 내용을 확인해 주세요.', 'success');
+    if (result.fallbackReason) {
+      // 로컬 AI에 연결되지 않아 규칙 방식으로 대체한 사실을 분명히 알린다.
+      statusEl.textContent =
+        `로컬 AI 요약을 쓰지 못해 규칙 방식으로 정리했습니다. (${result.fallbackReason}) ` +
+        '전사가 거의 그대로 담겼을 수 있으니 내용을 줄여 확인하고, 수퍼비전은 직접 기입한 뒤 [자동정리 내용 확인함]을 눌러 주세요.';
+      showToast('로컬 AI 연결 실패로 규칙 방식으로 정리했습니다. 화면 안내를 확인해 주세요.', 'error');
+    } else {
+      statusEl.textContent =
+        (result.engineUsed === 'ollama'
+          ? '로컬 AI 요약이 끝났습니다. '
+          : '자동정리가 끝났습니다. ') +
+        '상담 내용(내담자)·상담 결과(상담자) 구분과 끝말(~함.)을 확인하고, 수퍼비전은 직접 기입한 뒤 [자동정리 내용 확인함]을 눌러 주세요.';
+      showToast('상담일지가 자동정리되었습니다. 내용을 확인해 주세요.', 'success');
+    }
   } catch (err) {
     statusEl.textContent = '';
     showToast(`자동 완성 오류: ${err.message}`, 'error');
@@ -1437,8 +1448,9 @@ function saveSettingsFromModal() {
     ainoteHelperPort,
     ainotePort,
     ainoteToken,
+    analyzerEngine: previous.analyzerEngine === 'builtin' ? 'builtin' : 'ollama',
     sharedPcMode: el('settingSharedPcMode').checked,
-    settingsVersion: 3,
+    settingsVersion: 4,
     sharedPcModeNoticePending: false,
   };
   state.resolvedDefaultFolder = null;
@@ -1602,6 +1614,12 @@ function bindEvents() {
   el('btnStopRecord').addEventListener('click', stopMicRecording);
   el('btnTranscribeAudio').addEventListener('click', runAudioTranscription);
   el('btnAutoFillJournal').addEventListener('click', runAutoFillJournal);
+  const engineSelect = el('analyzerEngineSelect');
+  engineSelect.value = state.settings.analyzerEngine === 'builtin' ? 'builtin' : 'ollama';
+  engineSelect.addEventListener('change', () => {
+    state.settings.analyzerEngine = engineSelect.value === 'builtin' ? 'builtin' : 'ollama';
+    saveSettings(state.settings);
+  });
   el('btnPreviewMask').addEventListener('click', () => {
     const raw = el('rawTranscriptInput').value;
     const count = countMaskingChanges(raw, { clientName: state.record.client });

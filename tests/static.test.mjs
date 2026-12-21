@@ -70,9 +70,10 @@ test('외부 AI 엔드포인트와 분석·추적 도구 없음', () => {
 });
 
 test('fetch는 드라이브·localhost 경로만 사용', () => {
-  // fetch 호출 지점은 googleDrive(googleapis), 로컬 Whisper, 로컬 Ollama 3곳뿐이다.
+  // 직접 fetch 호출 지점은 googleDrive(googleapis), 로컬 Whisper 2곳뿐이다.
+  // 로컬 Ollama·AINOTE는 주입 가능한 fetchImpl로 localhost에만 호출한다.
   const fetchSites = [...allJs.matchAll(/\bfetch\(/g)].length;
-  assert.equal(fetchSites, 3);
+  assert.equal(fetchSites, 2);
   assert.ok(allJs.includes('assertLocalServiceUrl'));
 });
 
