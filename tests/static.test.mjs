@@ -176,3 +176,18 @@ test('AINOTE 자동 가져오기: 버튼·모달·설정·경고 문구와 읽�
   assert.ok(client.includes("'127.0.0.1'"));
   assert.ok(app.includes('epoch !== state.sessionEpoch'));
 });
+
+test('완성된 일지 목록 탭과 일괄 인쇄 UI 존재, 잠금 시 비움', () => {
+  for (const id of [
+    'tabWriteBtn', 'tabListBtn', 'writeView', 'listView',
+    'logYearFilter', 'logMonthFilter', 'logClientSearch', 'logTopicSearch',
+    'btnRefreshLogList', 'btnSelectAllLogs', 'btnClearLogSelection',
+    'btnPrintSelectedLogs', 'logSelectionCount', 'logListBody', 'batchPrintArea',
+  ]) {
+    assert.ok(idSet.has(id), id);
+  }
+  assert.ok(app.includes('clearLogListUi()'));
+  assert.ok(app.includes("switchTab('list')"));
+  assert.ok(drive.includes('listSavedLogFiles'));
+  assert.ok(css.includes('body.batch-printing .batch-print-area'));
+});

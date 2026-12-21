@@ -1246,3 +1246,96 @@ input, select, textarea { font-size: 16px; }
 .ainote-guide li {
   margin-bottom: 6px;
 }
+
+/* === 완성된 일지 목록 탭 & 일괄 인쇄 (2026-12-21) === */
+.main-tabs {
+  display: flex;
+  gap: 8px;
+  margin: 12px 16px 0;
+}
+.main-tab-btn {
+  min-height: 44px;
+  padding: 10px 20px;
+  border: 1px solid var(--border);
+  border-bottom: none;
+  border-radius: 10px 10px 0 0;
+  background: var(--surface-muted, #f3f4f6);
+  font-weight: 600;
+  cursor: pointer;
+}
+.main-tab-btn.active {
+  background: #ffffff;
+  color: var(--accent, #2f6f4f);
+  box-shadow: inset 0 -3px 0 var(--accent, #2f6f4f);
+}
+.list-view { margin: 0 16px 24px; }
+.list-view.hidden { display: none; }
+.log-filter-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  margin: 12px 0;
+}
+.log-filter-field {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: 13px;
+  font-weight: 600;
+}
+.log-filter-field.grow { flex: 1 1 180px; }
+.log-list-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+  margin: 10px 0;
+}
+.log-list-toolbar .btn-group { display: flex; gap: 8px; }
+#btnPrintSelectedLogs { margin-left: auto; }
+.log-table-wrap { overflow-x: auto; }
+.log-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 14px;
+}
+.log-table th,
+.log-table td {
+  border-bottom: 1px solid var(--border);
+  padding: 10px 8px;
+  text-align: left;
+  vertical-align: middle;
+}
+.log-table thead th { background: var(--surface-muted, #f3f4f6); }
+.log-row { cursor: pointer; }
+.log-row:hover { background: var(--surface-muted, #f9fafb); }
+.log-row input[type="checkbox"] { width: 20px; height: 20px; }
+.visually-hidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
+}
+.batch-print-area { display: none; }
+@media print {
+  body.batch-printing .app-shell,
+  body.batch-printing .login-gate { display: none !important; }
+  body.batch-printing .batch-print-area { display: block !important; }
+  .batch-print-area .batch-sheet {
+    width: 210mm !important;
+    max-width: none !important;
+    height: auto !important;
+    min-height: auto !important;
+    margin: 0 !important;
+    padding: 16mm 15mm 14mm !important;
+    box-shadow: none !important;
+    page-break-after: always;
+    break-after: page;
+  }
+  .batch-print-area .batch-sheet:last-child {
+    page-break-after: auto;
+    break-after: auto;
+  }
+}

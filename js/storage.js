@@ -1,5 +1,5 @@
-import { DEFAULT_SETTINGS } from './config.js?v=20261221e';
-import { normalizeClientList, normalizeRecord, sanitizeRecordForSave } from './record.js?v=20261221e';
+import { DEFAULT_SETTINGS } from './config.js?v=20261221f';
+import { normalizeClientList, normalizeRecord, sanitizeRecordForSave } from './record.js?v=20261221f';
 
 const DB_NAME = 'miraejium_counseling_db';
 const DB_VERSION = 1;

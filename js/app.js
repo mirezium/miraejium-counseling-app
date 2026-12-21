@@ -14,7 +14,7 @@ import {
   APP_LAST_UPDATED,
   FACILITY_POLICY,
   assertLocalServiceUrl,
-} from './config.js?v=20261221e';
+} from './config.js?v=20261221f';
 import {
   createEmptyRecord,
   sanitizeRecordForSave,
@@ -25,7 +25,7 @@ import {
   STATUS_LABELS,
   AUTO_GENERATED_KEYS,
   applyRecordEdit,
-} from './record.js?v=20261221e';
+} from './record.js?v=20261221f';
 import {
   loadSettings,
   saveSettings,
@@ -48,7 +48,7 @@ import {
   clearMemoryLists,
   applySharedPcMode,
   draftBelongsTo,
-} from './storage.js?v=20261221e';
+} from './storage.js?v=20261221f';
 import {
   extractFolderId,
   isDriveAuthenticated,
@@ -58,30 +58,39 @@ import {
   listDriveFiles,
   downloadDriveFile,
   saveCounselingLogToDrive,
+  listSavedLogFiles,
   syncClientsWithDrive,
   fetchClientsFromDrive,
-} from './googleDrive.js?v=20261221e';
+} from './googleDrive.js?v=20261221f';
 import {
   transcribeWithBrowserWhisper,
   transcribeWithLocalServer,
-} from './audioTranscriber.js?v=20261221e';
+} from './audioTranscriber.js?v=20261221f';
 import {
   maskSensitiveInfo,
   countMaskingChanges,
   analyzeJournal,
-} from './journalAnalyzer.js?v=20261221e';
-import { downloadWordDocument } from './printTemplate.js?v=20261221e';
+} from './journalAnalyzer.js?v=20261221f';
+import { downloadWordDocument, buildBatchPrintHtml } from './printTemplate.js?v=20261221f';
+import {
+  toLogListEntry,
+  mergeLogEntries,
+  filterLogEntries,
+  summarizeSelection,
+  createEmptyLogListState,
+  clearLogListState,
+} from './logList.js?v=20261221f';
 import {
   isDocxFile,
   extractDocxText,
   cleanTranscriptText,
-} from './transcriptImport.js?v=20261221e';
+} from './transcriptImport.js?v=20261221f';
 import {
   createAinoteClient,
   normalizeAinotePort,
   DEFAULT_AINOTE_PORT,
   DEFAULT_HELPER_PORT,
-} from './ainoteLocal.js?v=20261221e';
+} from './ainoteLocal.js?v=20261221f';
 
 const el = (id) => document.getElementById(id);
 
@@ -110,6 +119,8 @@ const state = {
   lastFocusedEl: null,
   sessionEpoch: 0,
   mediaStream: null,
+  activeTab: 'write',
+  logList: createEmptyLogListState(),
 };
 
 function showToast(message, type = 'info') {
@@ -207,6 +218,7 @@ function clearSensitiveState() {
   el('recordStateBadge').textContent = '대기 중';
   el('recordTimer').textContent = '00:00';
   el('sharedPcNotice').classList.add('hidden');
+  clearLogListUi();
   showFormErrors([]);
   syncFormFromRecord();
 }
@@ -1182,6 +1194,7 @@ async function handleSaveLocal() {
     return;
   }
   await persistLocalCopy();
+  state.logList.loaded = false;
   state.isDirty = false;
   clearDraft();
   setSaveState('로컬 저장 완료');
@@ -1243,6 +1256,7 @@ async function handleSaveToDrive() {
       await saveLogRecord(state.record);
     }
 
+    state.logList.loaded = false;
     state.isDirty = false;
     clearDraft();
     setSaveState('드라이브 저장 완료');
@@ -1379,6 +1393,281 @@ async function handleImportEncryptedBackup(file) {
   } catch (err) {
     showToast(`복원 실패 (비밀번호 또는 파일 확인): ${err.message}`, 'error');
   }
+}
+
+
+// =====================================================
+// 완성된 일지 목록 탭 & 일괄 인쇄
+// =====================================================
+function switchTab(tab) {
+  if (tab === 'list' && !isDriveAuthenticated()) {
+    showToast('완성된 일지 목록은 로그인 후에만 볼 수 있습니다.', 'error');
+    return;
+  }
+  state.activeTab = tab;
+  const isList = tab === 'list';
+  el('writeView').classList.toggle('hidden', isList);
+  el('listView').classList.toggle('hidden', !isList);
+  el('tabWriteBtn').classList.toggle('active', !isList);
+  el('tabListBtn').classList.toggle('active', isList);
+  el('tabWriteBtn').setAttribute('aria-selected', String(!isList));
+  el('tabListBtn').setAttribute('aria-selected', String(isList));
+  resetIdleTimer();
+  if (isList && !state.logList.loaded) {
+    refreshLogList();
+  }
+}
+
+/** 로그아웃·유휴 잠금 시 목록·선택·인쇄 데이터를 비우고 작성 탭으로 돌린다. */
+function clearLogListUi() {
+  clearLogListState(state.logList);
+  document.body.classList.remove('batch-printing');
+  el('batchPrintArea').innerHTML = '';
+  el('logListBody').innerHTML = '';
+  el('logListStatus').textContent = '';
+  el('logSelectionCount').textContent = '선택 0건';
+  el('logYearFilter').innerHTML = '<option value="">전체 연도</option>';
+  el('logMonthFilter').value = '';
+  el('logClientSearch').value = '';
+  el('logTopicSearch').value = '';
+  el('logListEmpty').classList.add('hidden');
+  state.activeTab = 'write';
+  el('writeView').classList.remove('hidden');
+  el('listView').classList.add('hidden');
+  el('tabWriteBtn').classList.add('active');
+  el('tabListBtn').classList.remove('active');
+  el('tabWriteBtn').setAttribute('aria-selected', 'true');
+  el('tabListBtn').setAttribute('aria-selected', 'false');
+}
+
+function currentLogFilters() {
+  return {
+    year: el('logYearFilter').value,
+    month: el('logMonthFilter').value,
+    clientQuery: el('logClientSearch').value,
+    topicQuery: el('logTopicSearch').value,
+  };
+}
+
+function filteredLogEntries() {
+  return filterLogEntries(state.logList.entries, currentLogFilters());
+}
+
+function updateLogSelectionCount() {
+  el('logSelectionCount').textContent = `선택 ${state.logList.selectedKeys.size}건`;
+}
+
+function populateLogYearFilter() {
+  const select = el('logYearFilter');
+  const previous = select.value;
+  const years = [...new Set(state.logList.entries.map((e) => String(e.date || '').slice(0, 4)).filter((y) => /^\d{4}$/.test(y)))].sort().reverse();
+  select.innerHTML = '<option value="">전체 연도</option>';
+  years.forEach((year) => select.appendChild(new Option(`${year}년`, year)));
+  select.value = years.includes(previous) ? previous : '';
+}
+
+function renderLogList() {
+  const tbody = el('logListBody');
+  tbody.innerHTML = '';
+  const entries = filteredLogEntries();
+  el('logListEmpty').classList.toggle('hidden', entries.length > 0);
+  entries.forEach((entry) => {
+    const tr = document.createElement('tr');
+    tr.className = 'log-row';
+
+    const tdCheck = document.createElement('td');
+    const checkbox = document.createElement('input');
+    checkbox.type = 'checkbox';
+    checkbox.checked = state.logList.selectedKeys.has(entry.key);
+    checkbox.setAttribute('aria-label', `${entry.date} ${entry.clientLabel} 일지 선택`);
+    checkbox.addEventListener('click', (e) => e.stopPropagation());
+    checkbox.addEventListener('change', () => {
+      if (checkbox.checked) state.logList.selectedKeys.add(entry.key);
+      else state.logList.selectedKeys.delete(entry.key);
+      updateLogSelectionCount();
+      resetIdleTimer();
+    });
+    tdCheck.appendChild(checkbox);
+
+    const tdDate = document.createElement('td');
+    tdDate.textContent = entry.date || '날짜미상';
+    const tdClient = document.createElement('td');
+    tdClient.textContent = entry.clientLabel;
+    const tdTopic = document.createElement('td');
+    tdTopic.textContent = entry.topic || '(주제 없음)';
+    const tdCounselor = document.createElement('td');
+    tdCounselor.textContent = entry.counselor || '-';
+    const tdLocation = document.createElement('td');
+    tdLocation.textContent = entry.locations
+      .map((loc) => (loc === 'drive' ? '드라이브' : '로컬'))
+      .join(' · ');
+
+    const tdOpen = document.createElement('td');
+    const openBtn = document.createElement('button');
+    openBtn.type = 'button';
+    openBtn.className = 'btn btn-outline btn-sm';
+    openBtn.textContent = '열기';
+    openBtn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      openLogEntry(entry);
+    });
+    tdOpen.appendChild(openBtn);
+
+    tr.append(tdCheck, tdDate, tdClient, tdTopic, tdCounselor, tdLocation, tdOpen);
+    tr.addEventListener('click', () => openLogEntry(entry));
+    tbody.appendChild(tr);
+  });
+  updateLogSelectionCount();
+}
+
+async function refreshLogList() {
+  if (!isDriveAuthenticated()) {
+    showToast('완성된 일지 목록은 로그인 후에만 볼 수 있습니다.', 'error');
+    return;
+  }
+  const epoch = state.sessionEpoch;
+  // 조회에 실패하면 옛 목록을 잘못 보여주지 않도록 먼저 비운다.
+  clearLogListState(state.logList);
+  renderLogList();
+  el('logListStatus').textContent = '드라이브와 로컬에서 완성된 일지를 불러오는 중...';
+  try {
+    const localRecords = await listLogRecords();
+    if (epoch !== state.sessionEpoch) return;
+    const entries = localRecords
+      .map((record) => toLogListEntry({ record, location: 'local' }))
+      .filter(Boolean);
+
+    await ensureDefaultFolderResolved();
+    const saveFolder = getActiveSaveFolderId();
+    if (!saveFolder) {
+      throw new Error(
+        '일지 폴더(공유드라이브 > Google 프로그램 > 상담일지)를 찾지 못했습니다. [설정 / 보안]에서 폴더 URL을 확인해 주세요.'
+      );
+    }
+    const driveFiles = await listSavedLogFiles(saveFolder);
+    if (epoch !== state.sessionEpoch) return;
+    let failedCount = 0;
+    for (const file of driveFiles) {
+      try {
+        const downloaded = await downloadDriveFile(file);
+        if (epoch !== state.sessionEpoch) return;
+        if (downloaded.kind !== 'log' || !downloaded.json) {
+          failedCount += 1;
+          continue;
+        }
+        // 목록에는 메타데이터만 남기고 본문은 버린다.
+        const entry = toLogListEntry({ record: downloaded.json, location: 'drive', driveFile: file });
+        if (entry) entries.push(entry);
+        else failedCount += 1;
+      } catch {
+        if (epoch !== state.sessionEpoch) return;
+        failedCount += 1;
+      }
+    }
+    state.logList.entries = mergeLogEntries(entries);
+    state.logList.loaded = true;
+    populateLogYearFilter();
+    renderLogList();
+    el('logListStatus').textContent =
+      `완성된 일지 ${state.logList.entries.length}건입니다.` +
+      (failedCount ? ` 드라이브 파일 ${failedCount}건은 읽지 못해 목록에서 제외했습니다.` : '');
+  } catch (err) {
+    if (epoch !== state.sessionEpoch) return;
+    clearLogListState(state.logList);
+    renderLogList();
+    el('logListStatus').textContent = `목록 조회 실패: ${err.message}`;
+    showToast(`완성된 일지 목록 조회 실패: ${err.message}`, 'error');
+  }
+}
+
+async function fetchEntryRecord(entry) {
+  if (entry.driveFile) {
+    const downloaded = await downloadDriveFile(entry.driveFile);
+    if (downloaded.kind !== 'log' || !downloaded.json) {
+      throw new Error('드라이브 일지 내용을 읽지 못했습니다.');
+    }
+    return {
+      ...downloaded.json,
+      driveFileId: entry.driveFile.id,
+      driveFolderId: entry.driveFile.parents?.[0] || downloaded.json.driveFolderId || '',
+      driveModifiedTime: entry.driveFile.modifiedTime || downloaded.json.driveModifiedTime || '',
+    };
+  }
+  if (entry.localRecord) return entry.localRecord;
+  throw new Error('불러올 일지 내용이 없습니다.');
+}
+
+async function openLogEntry(entry) {
+  const epoch = state.sessionEpoch;
+  if (state.isDirty && !window.confirm('작성 중인 내용을 불러온 일지로 바꿀까요?')) return;
+  try {
+    const record = await fetchEntryRecord(entry);
+    if (epoch !== state.sessionEpoch || !isDriveAuthenticated()) return;
+    adoptLoadedRecord(record, '완성된 일지 불러옴');
+    switchTab('write');
+    showToast('일지를 불러왔습니다. 수정 후 다시 저장할 수 있습니다.', 'success');
+  } catch (err) {
+    if (epoch !== state.sessionEpoch) return;
+    showToast(`일지 불러오기 실패: ${err.message}`, 'error');
+  }
+}
+
+async function printSelectedLogs() {
+  const epoch = state.sessionEpoch;
+  const selected = state.logList.entries.filter((e) => state.logList.selectedKeys.has(e.key));
+  if (selected.length === 0) {
+    showToast('인쇄할 일지를 먼저 선택해 주세요.', 'error');
+    return;
+  }
+  const summary = summarizeSelection(selected);
+  const period = summary.from && summary.to
+    ? summary.from === summary.to
+      ? summary.from
+      : `${summary.from} ~ ${summary.to}`
+    : '날짜미상';
+  if (!window.confirm(`선택한 일지 ${summary.count}건(${period})을 한 건당 한 페이지씩 인쇄할까요?\n원문·전사문은 인쇄에 포함되지 않습니다.`)) {
+    return;
+  }
+  // 인쇄는 날짜 오름차순으로 한다.
+  const ordered = [...selected].sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : 0));
+  const records = [];
+  let failedCount = 0;
+  el('logListStatus').textContent = '인쇄할 일지 내용을 불러오는 중...';
+  for (const entry of ordered) {
+    try {
+      const record = await fetchEntryRecord(entry);
+      if (epoch !== state.sessionEpoch) return;
+      // 원문·전사문과 상태는 인쇄 데이터에서 제외한다.
+      records.push(normalizeRecord(sanitizeRecordForSave(record, { includeRaw: false })));
+    } catch {
+      if (epoch !== state.sessionEpoch) return;
+      failedCount += 1;
+    }
+  }
+  if (records.length === 0) {
+    el('logListStatus').textContent = '인쇄할 일지를 불러오지 못했습니다.';
+    showToast('선택한 일지를 모두 불러오지 못해 인쇄를 중단했습니다.', 'error');
+    return;
+  }
+  state.logList.printRecords = records;
+  el('batchPrintArea').innerHTML = buildBatchPrintHtml(records);
+  document.body.classList.add('batch-printing');
+  const cleanup = () => {
+    document.body.classList.remove('batch-printing');
+    el('batchPrintArea').innerHTML = '';
+    state.logList.printRecords = [];
+    window.removeEventListener('afterprint', cleanup);
+  };
+  window.addEventListener('afterprint', cleanup);
+  el('logListStatus').textContent =
+    `일지 ${records.length}건을 인쇄합니다.` +
+    (failedCount ? ` 불러오기 실패 ${failedCount}건은 건너뛰었습니다.` : '');
+  if (failedCount) {
+    showToast(`일지 ${failedCount}건은 불러오지 못해 인쇄에서 건너뛰었습니다.`, 'error');
+  }
+  window.print();
+  // afterprint가 오지 않는 브라우저에서도 인쇄 데이터가 남지 않게 한다.
+  setTimeout(cleanup, 60000);
 }
 
 // =====================================================
@@ -1795,6 +2084,25 @@ function bindEvents() {
   });
 
   el('btnOpenSavedLogs').addEventListener('click', openSavedLogsModal);
+  el('tabWriteBtn').addEventListener('click', () => switchTab('write'));
+  el('tabListBtn').addEventListener('click', () => switchTab('list'));
+  el('btnRefreshLogList').addEventListener('click', refreshLogList);
+  ['logYearFilter', 'logMonthFilter'].forEach((id) => {
+    el(id).addEventListener('change', renderLogList);
+  });
+  ['logClientSearch', 'logTopicSearch'].forEach((id) => {
+    el(id).addEventListener('input', renderLogList);
+  });
+  el('btnSelectAllLogs').addEventListener('click', () => {
+    filteredLogEntries().forEach((entry) => state.logList.selectedKeys.add(entry.key));
+    renderLogList();
+  });
+  el('btnClearLogSelection').addEventListener('click', () => {
+    state.logList.selectedKeys.clear();
+    renderLogList();
+  });
+  el('btnPrintSelectedLogs').addEventListener('click', printSelectedLogs);
+
   el('btnSaveLocal').addEventListener('click', handleSaveLocal);
   el('btnSaveToDrive').addEventListener('click', handleSaveToDrive);
   el('btnDownloadWord').addEventListener('click', () => {

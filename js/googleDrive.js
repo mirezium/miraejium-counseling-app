@@ -1,11 +1,11 @@
-import { AUDIO_EXTENSIONS, TEXT_EXTENSIONS, ALLOWED_EMAIL_DOMAIN } from './config.js?v=20261221e';
+import { AUDIO_EXTENSIONS, TEXT_EXTENSIONS, ALLOWED_EMAIL_DOMAIN } from './config.js?v=20261221f';
 import {
   buildWordDocumentHtml,
   buildWordFileName,
   extractRecordFromWordHtml,
-} from './printTemplate.js?v=20261221e';
-import { normalizeClientList } from './record.js?v=20261221e';
-import { isDocxFile, extractDocxText } from './transcriptImport.js?v=20261221e';
+} from './printTemplate.js?v=20261221f';
+import { normalizeClientList } from './record.js?v=20261221f';
+import { isDocxFile, extractDocxText } from './transcriptImport.js?v=20261221f';
 
 const DRIVE_API_BASE = 'https://www.googleapis.com/drive/v3';
 const DRIVE_UPLOAD_BASE = 'https://www.googleapis.com/upload/drive/v3';
@@ -732,4 +732,45 @@ export async function syncClientsWithDrive(localClients, folderId) {
   });
 
   return merged;
+}
+
+/**
+ * 완성된 일지 목록용: 저장 폴더 아래 연도 폴더(상담일지/YYYY/)와
+ * 저장 폴더 바로 아래에 있는 상담일지 파일을 모두 조회한다.
+ * 폴더가 확정되지 않으면 전체 탐색으로 폴백하지 않고 중단한다(fail-closed).
+ * 같은 이름의 연도 폴더가 여러 개면 임의로 고르지 않고 중단한다.
+ */
+export async function listSavedLogFiles(saveFolderId) {
+  const cleanFolderId = extractFolderId(saveFolderId);
+  if (!cleanFolderId) {
+    throw new Error(
+      '일지 폴더가 확정되지 않아 전체 드라이브 탐색을 중단했습니다. [설정 / 보안]에서 폴더 URL을 확인해 주세요.'
+    );
+  }
+  const rootItems = await listDriveFiles({
+    folderId: cleanFolderId,
+    filter: 'logs',
+    includeFolders: true,
+  });
+  const files = rootItems.filter((f) => f.category === 'logs');
+  const yearFolders = rootItems.filter(
+    (f) => f.category === 'folder' && /^\d{4}$/.test(String(f.name || '').trim())
+  );
+  const seenYears = new Set();
+  for (const folder of yearFolders) {
+    const year = String(folder.name).trim();
+    if (seenYears.has(year)) {
+      throw new Error(`연도 폴더(${year})가 여러 개 있어 목록 조회를 중단했습니다. 드라이브에서 중복 폴더를 정리해 주세요.`);
+    }
+    seenYears.add(year);
+  }
+  for (const folder of yearFolders) {
+    const yearItems = await listDriveFiles({
+      folderId: folder.id,
+      filter: 'logs',
+      includeFolders: false,
+    });
+    files.push(...yearItems.filter((f) => f.category === 'logs'));
+  }
+  return files;
 }

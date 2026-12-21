@@ -1,5 +1,5 @@
-import { formatKoreanDate } from './config.js?v=20261221e';
-import { clientFileLabel, sanitizeFileSegment, sanitizeRecordForSave } from './record.js?v=20261221e';
+import { formatKoreanDate } from './config.js?v=20261221f';
+import { clientFileLabel, sanitizeFileSegment, sanitizeRecordForSave } from './record.js?v=20261221f';
 
 function escapeHtml(str) {
   return String(str || '')
@@ -171,4 +171,48 @@ export function downloadWordDocument(record, { includeRaw = false } = {}) {
   a.click();
   a.remove();
   URL.revokeObjectURL(url);
+}
+
+/**
+ * 화면 미리보기와 같은 양식의 일지 1건 HTML (일괄 인쇄용).
+ * 원문·전사문과 일지 상태는 어떤 경우에도 포함하지 않는다. 수퍼비전은 포함한다.
+ */
+export function buildSheetHtml(record) {
+  const r = record || {};
+  const clientLabel = r.client
+    ? r.clientCode
+      ? `${r.client} (가명 코드: ${r.clientCode})`
+      : r.client
+    : r.clientCode || '';
+  return `<article class="counseling-sheet batch-sheet" aria-label="미래지움 상담일지 출력 양식">
+  <div class="sheet-frame">
+    <div class="sheet-title-row"><div class="sheet-title">상 담 일 지</div></div>
+    <div class="sheet-double-divider"></div>
+    <table class="sheet-table sheet-meta-table">
+      <colgroup><col class="col-label" /><col class="col-half" /><col class="col-label" /><col class="col-half" /></colgroup>
+      <tbody>
+        <tr><th>일자</th><td>${escapeHtml(formatKoreanDate(r.date))}</td><th>담당자</th><td>${escapeHtml(r.counselor)}</td></tr>
+        <tr class="row-gap-top"><th>대상자</th><td colspan="3">${escapeHtml(clientLabel)}</td></tr>
+        <tr class="row-gap-top"><th>상담방법</th><td>${escapeHtml(formatMethodLabel(r))}</td><th>상담유형</th><td>${escapeHtml(formatTypeLabel(r))}</td></tr>
+        <tr class="row-gap-top"><th>상담시간</th><td colspan="3">${escapeHtml(r.time)}</td></tr>
+      </tbody>
+    </table>
+    <div class="sheet-double-divider"></div>
+    <table class="sheet-table sheet-body-table">
+      <colgroup><col class="col-label" /><col class="col-body" /></colgroup>
+      <tbody>
+        <tr class="row-topic"><th>상담 주제</th><td class="cell-multiline">${escapeHtml(r.topic)}</td></tr>
+        <tr class="row-content"><th>상담 내용</th><td class="cell-multiline cell-top">${escapeHtml(r.content)}</td></tr>
+        <tr class="row-result"><th>상담 결과<br /><span class="th-sub">(상담자 의견)</span></th><td class="cell-multiline cell-top">${escapeHtml(r.result)}</td></tr>
+        <tr class="row-notes"><th>수퍼비전</th><td class="cell-multiline cell-top">${escapeHtml(r.notes)}</td></tr>
+      </tbody>
+    </table>
+  </div>
+  <div class="sheet-footer-brand">미래지움</div>
+</article>`;
+}
+
+/** 선택한 일지들을 한 건당 한 페이지씩 연속 인쇄하는 HTML. */
+export function buildBatchPrintHtml(records) {
+  return (Array.isArray(records) ? records : []).map((record) => buildSheetHtml(record)).join('\n');
 }
