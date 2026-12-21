@@ -4,7 +4,7 @@
  * 2) 내 PC 로컬 Whisper 서버 (http://127.0.0.1:8000/transcribe 등 localhost 전용)
  */
 
-import { assertLocalServiceUrl } from './config.js?v=20261221b';
+import { assertLocalServiceUrl } from './config.js?v=20261221c';
 
 let whisperPipelinePromise = null;
 

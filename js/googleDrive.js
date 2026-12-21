@@ -1,11 +1,11 @@
-import { AUDIO_EXTENSIONS, TEXT_EXTENSIONS, ALLOWED_EMAIL_DOMAIN } from './config.js?v=20261221b';
+import { AUDIO_EXTENSIONS, TEXT_EXTENSIONS, ALLOWED_EMAIL_DOMAIN } from './config.js?v=20261221c';
 import {
   buildWordDocumentHtml,
   buildWordFileName,
   extractRecordFromWordHtml,
-} from './printTemplate.js?v=20261221b';
-import { normalizeClientList } from './record.js?v=20261221b';
-import { isDocxFile, extractDocxText } from './transcriptImport.js?v=20261221b';
+} from './printTemplate.js?v=20261221c';
+import { normalizeClientList } from './record.js?v=20261221c';
+import { isDocxFile, extractDocxText } from './transcriptImport.js?v=20261221c';
 
 const DRIVE_API_BASE = 'https://www.googleapis.com/drive/v3';
 const DRIVE_UPLOAD_BASE = 'https://www.googleapis.com/upload/drive/v3';

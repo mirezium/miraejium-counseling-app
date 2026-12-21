@@ -4,25 +4,33 @@
  * 같은 컴퓨터에서 실행 중인 AINOTE PC 앱이 여는 로컬 통로
  * (기본 http://127.0.0.1:46588)로 최근 노트 목록과 녹음 노트의
  * 전사 텍스트만 읽어 온다. 노트를 만들거나 고치거나 지우는 기능은 없다.
+ * AINOTE PC 앱은 CORS 허용 헤더를 주지 않아 브라우저가 직접 접속을
+ * 막으므로, 기본으로는 같은 컴퓨터의 연결 도우미(기본 127.0.0.1:46589)를
+ * 거쳐 읽는다. 설정에서 도우미 없이 직접 연결도 선택할 수 있다.
  *
  * 개인정보 원칙: 주소는 127.0.0.1/localhost만 허용한다. 외부 서버로는
  * 어떤 요청도 보내지 않으며, 가져온 목록·내용은 이 모듈이 저장하지 않는다.
  */
 
 export const DEFAULT_AINOTE_PORT = 46588;
+export const DEFAULT_HELPER_PORT = 46589;
 export const AINOTE_ALLOWED_HOSTS = ['127.0.0.1', 'localhost'];
 
-const CONNECTION_GUIDE =
+const HELPER_CONNECTION_GUIDE =
+  '먼저 이 컴퓨터에서 AINOTE 연결 도우미 프로그램(ainote-helper.exe)이 실행 중인지 확인해 주세요. ' +
+  '그다음 AINOTE PC 앱이 실행 중이고 로그인·동기화가 켜져 있는지 확인해 주세요. ' +
+  '그래도 안 되면 파일로 내보내 불러오는 방식을 이용해 주세요.';
+const DIRECT_CONNECTION_GUIDE =
   'AINOTE PC 앱이 이 컴퓨터에서 실행 중인지, 로그인·동기화가 켜져 있는지 확인해 주세요. ' +
   '브라우저가 로컬 접속을 막았을 수도 있습니다. 주소창 왼쪽 자물쇠(사이트 설정)에서 ' +
-  '로컬 네트워크 접속이 허용됐는지 확인하거나, 파일로 내보내 불러오는 방식을 이용해 주세요.';
+  '로컬 네트워크 접속이 허용됐는지 확인하거나, 연결 도우미 사용을 켜 주세요.';
 
 /** 포트 값을 검증한다. 비어 있으면 기본 포트를 쓴다. */
-export function normalizeAinotePort(value) {
-  if (value === '' || value === null || value === undefined) return DEFAULT_AINOTE_PORT;
+export function normalizeAinotePort(value, fallback = DEFAULT_AINOTE_PORT, label = 'AINOTE 로컬 포트') {
+  if (value === '' || value === null || value === undefined) return fallback;
   const port = Number(value);
   if (!Number.isInteger(port) || port < 1 || port > 65535) {
-    throw new Error('AINOTE 로컬 포트는 1~65535 사이의 숫자여야 합니다.');
+    throw new Error(`${label}는 1~65535 사이의 숫자여야 합니다.`);
   }
   return port;
 }
@@ -96,11 +104,16 @@ function assertApiEnvelope(payload, label) {
 export function createAinoteClient({
   host = '127.0.0.1',
   port = DEFAULT_AINOTE_PORT,
+  useHelper = false,
+  helperPort = DEFAULT_HELPER_PORT,
   token = '',
   fetchImpl = globalThis.fetch,
   timeoutMs = 8000,
 } = {}) {
-  const baseUrl = buildAinoteBaseUrl({ host, port });
+  const ainotePort = normalizeAinotePort(port);
+  const cleanHelperPort = normalizeAinotePort(helperPort, DEFAULT_HELPER_PORT, '연결 도우미 포트');
+  const baseUrl = buildAinoteBaseUrl({ host, port: useHelper ? cleanHelperPort : ainotePort });
+  const connectionGuide = useHelper ? HELPER_CONNECTION_GUIDE : DIRECT_CONNECTION_GUIDE;
   const cleanToken = String(token || '').trim();
   if (typeof fetchImpl !== 'function') {
     throw new Error('이 브라우저에서는 AINOTE 자동 가져오기를 사용할 수 없습니다.');
@@ -113,7 +126,8 @@ export function createAinoteClient({
         url.searchParams.set(key, String(value));
       }
     }
-    const headers = { Accept: 'application/json' };
+    const headers = { Accept: 'application/json', 'X-Ainote-Helper': '1' };
+    if (useHelper) headers['X-Ainote-Upstream-Port'] = String(ainotePort);
     if (cleanToken) headers.Authorization = `Bearer ${cleanToken}`;
 
     const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
@@ -130,13 +144,19 @@ export function createAinoteClient({
       });
     } catch (err) {
       if (err?.name === 'AbortError') {
-        throw new Error(`AINOTE PC 앱 응답이 늦어 중단했습니다(${label}). ${CONNECTION_GUIDE}`);
+        throw new Error(`AINOTE PC 앱 응답이 늦어 중단했습니다(${label}). ${connectionGuide}`);
       }
-      throw new Error(`AINOTE PC 앱에 연결하지 못했습니다(${label}). ${CONNECTION_GUIDE}`);
+      throw new Error(`AINOTE PC 앱에 연결하지 못했습니다(${label}). ${connectionGuide}`);
     } finally {
       if (timer) clearTimeout(timer);
     }
 
+    if (useHelper && resp.status === 502) {
+      throw new Error(
+        `연결 도우미는 실행 중이지만 AINOTE PC 앱에 닿지 못했습니다(${label}). ` +
+          'AINOTE PC 앱이 실행 중이고 로그인·동기화가 켜져 있는지, 설정의 AINOTE 포트가 맞는지 확인해 주세요.'
+      );
+    }
     if (resp.status === 401 || resp.status === 403) {
       throw new Error(
         'AINOTE PC 앱이 인증을 요구합니다. [설정 / 보안]에서 AINOTE 로컬 토큰을 확인해 주세요.'
@@ -158,6 +178,7 @@ export function createAinoteClient({
 
   return {
     baseUrl,
+    useHelper: Boolean(useHelper),
 
     /** 로컬 서비스가 켜져 있는지 확인한다. */
     async checkHealth() {

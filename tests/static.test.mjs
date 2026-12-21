@@ -160,6 +160,11 @@ test('AINOTE 자동 가져오기: 버튼·모달·설정·경고 문구와 읽�
   assert.ok(html.includes('id="ainoteModal"'));
   assert.ok(html.includes('id="settingAinotePort"'));
   assert.ok(html.includes('id="settingAinoteToken"'));
+  assert.ok(html.includes('id="settingAinoteUseHelper"'));
+  assert.ok(html.includes('id="settingAinoteHelperPort"'));
+  assert.ok(html.includes('연결 도우미 프로그램 사용 (기본, 권장)'));
+  assert.ok(html.includes('ainote-helper.exe'));
+  assert.ok(app.includes('ainoteUseHelper'));
   assert.ok(html.includes('type="password"'));
   assert.ok(html.includes('PC 앱이 없거나 동기화가 꺼져 있으면 가져올 수 없습니다'));
   assert.ok(html.includes('목록과 내용은 저장하지 않으며, 노트를 고치거나 지우지 않습니다'));
